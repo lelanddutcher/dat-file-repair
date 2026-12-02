@@ -181,10 +181,22 @@ At the end it prints a time for each part.
 
 5. Check the files (next section). Open the draft release on GitHub, edit "Changes", publish.
 
-A dry run is `scripts/release-local.sh --dev`. The first run (2026-11-30) took about 10
-minutes: the Windows ffmpeg cross-build 4.7 minutes, then the Windows build (5.4 minutes,
-including a cold Rust build on the host) at the same time as the macOS app (1.7 minutes, with
-warm Rust and macOS ffmpeg caches). A cold macOS ffmpeg build adds about 3 minutes.
+A dry run is `scripts/release-local.sh --dev`. The first DATfix run (2026-12-01, ffmpeg cache
+seeded from FootageFix) took about 9 minutes: the macOS app 8 minutes with a cold Rust build, and
+the Windows build 9 minutes at the same time, including a cold Rust build on the host.
+
+### Sizes
+
+The bundled ffmpeg and ffprobe add about 35 MB to the macOS app and 24 MB to the Windows install.
+
+| File | v0.1.0 (no ffmpeg) | With ffmpeg (2026-12-01 dry run) |
+|---|---|---|
+| macOS `.dmg` | 7.8 MB | 22.2 MB |
+| macOS `.app`, installed | about 26 MB | 59 MB (app 26.5 MB, `ffmpeg` 18.0 MB, `ffprobe` 17.6 MB) |
+| Windows setup `.exe` | 2.5 MB | 9.4 MB |
+| Windows `.msi` | 3.8 MB | 12.9 MB |
+| Windows install folder | about 12 MB | 36 MB (app 12.0 MB, `ffmpeg.exe` 12.1 MB, `ffprobe.exe` 11.9 MB) |
+| CLI archives | 0.85–0.99 MB | unchanged (the CLI ships no ffmpeg) |
 
 ### Checking a build by hand
 
