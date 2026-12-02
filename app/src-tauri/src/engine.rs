@@ -32,6 +32,8 @@ use serde::{Deserialize, Serialize};
 pub mod card;
 /// Where a repaired file goes: next to the original, or a chosen folder.
 pub mod output;
+/// Preview frames of a repaired file.
+pub mod preview;
 
 /// How many candidate clips a folder search checks before it gives up.
 const MAX_CANDIDATES: usize = 60;

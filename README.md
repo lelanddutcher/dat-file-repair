@@ -80,13 +80,14 @@ sees these files and does not guess.
 
 ## Usage
 
-**App.** Open DATfix and drop your `.DAT` file (or the whole card folder) into the window. DATfix
-reads the file and picks the video settings. Choose where to save, then press **Repair**. Each file
-has an **Advanced** section: **Rotate** turns the picture for clips filmed on the side, and **Keep
-the reference clip's camera metadata** is off by default (see [Privacy](#privacy)). The
-[user guide](docs/user/guide.md) walks through every step.
+**App.** Open DATfix and drop your `.DAT` files, or whole folders, into the window. DATfix finds
+every `.DAT` inside, reads each one and picks its video settings (a healthy clip beside it, or the
+built-in settings). Press **Repair**. Each recording is drawn as a strip; a hatched part is time
+that could not be brought back. Deleted and 0-byte recordings can be rescued from the memory card
+itself with **Recover from a memory card**. The [user guide](docs/user/guide.md) walks through
+every step.
 
-<img src="docs/user/img/05-done.png" width="480" alt="DATfix after a repair: Recovered 1.1 s, with Show in Finder and Play buttons">
+<img src="docs/user/img/04-done.png" width="640" alt="DATfix after repairing a job of ten .DAT files: each recording as a strip, with its status and length">
 
 **Command line.**
 
@@ -175,9 +176,8 @@ DATfix runs on your computer. It never uploads your files and works without an i
 A repaired file does not carry another clip's identity. DATfix copies only the settings a player
 needs from the reference clip. It leaves out that clip's thumbnail, lens, serial numbers, dates and
 location, and takes the camera model and recording date from your `.DAT`. To keep the reference
-clip's Canon metadata instead, turn on **Keep the reference clip's camera metadata** under
-**Advanced** in the app, or use `--keep-reference-metadata`. The result's **Details** list what was
-left out.
+clip's Canon metadata instead, use `--keep-reference-metadata` on the command line. The command
+line's report and the app's inspector list what was left out.
 
 ## FAQ
 
@@ -258,11 +258,13 @@ No. It repairs Canon `.DAT` files only.
 
 ## Build from source
 
-You need stable Rust and Node.js.
+You need stable Rust. The desktop app also needs Node.js (for the Tauri command-line tool),
+Trunk and the WebAssembly target: its window is written in Rust with Leptos.
 
 ```sh
 cargo build --release -p datfix                       # CLI: target/release/datfix
-cd app && npm ci && cargo tauri build                 # desktop app (needs tauri-cli)
+rustup target add wasm32-unknown-unknown && cargo install trunk   # once, for the app
+cd app && npm ci && npx tauri build                   # desktop app
 ```
 
 ## Contributing

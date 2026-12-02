@@ -1,0 +1,39 @@
+# The DATfix interface: Rust compiled to WebAssembly with Leptos, shown in the Tauri web view.
+# Trunk builds it into `app/dist` (Trunk.toml). See docs/dev/ui-shell.md.
+#
+# A workspace of its own: it builds for `wasm32-unknown-unknown`, while the main workspace builds
+# for the desktop. `shell/` is the app-neutral interface, copied from FootageFix by
+# scripts/sync-ui-shell.sh (do not edit it here); this crate gives it DATfix's configuration and
+# adds DATfix's own screen, card recovery (src/card.rs).
+[workspace]
+members = [".", "shell"]
+resolver = "3"
+
+[package]
+name = "datfix-ui"
+description = "The DATfix interface (Leptos, WebAssembly)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+# Leptos 0.8 needs Rust 1.88.
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+job-shell = { path = "shell" }
+job-protocol = { path = "../protocol" }
+leptos = { version = "0.8", features = ["csr"] }
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlElement", "Performance", "Window"] }
+
+[profile.release]
+# Smaller WebAssembly: optimise for size, one codegen unit, link-time optimisation.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

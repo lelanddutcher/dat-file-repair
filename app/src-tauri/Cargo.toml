@@ -1,8 +1,9 @@
 # The DATfix desktop app: a Tauri shell around `datfix-core`.
 #
 # Tauri runs this Rust program as the app's "backend". It opens a native window that shows a
-# small web page (the files in `app/src`, built by Vite into `app/dist`). The page calls the Rust
-# functions marked `#[tauri::command]` in `src/commands.rs`.
+# page built from Rust (`app/ui`, compiled to WebAssembly by Trunk into `app/dist`). The page
+# calls the Rust functions marked `#[tauri::command]` in `src/commands.rs` and
+# `src/job/commands.rs`.
 [package]
 name = "datfix-app"
 description = "Desktop app that repairs interrupted Canon .DAT recordings into MP4"
@@ -32,6 +33,17 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 # Free disk space check before a long write.
 fs4 = "1"
+# The job's types, shared with the Leptos interface (app/ui).
+job-protocol = { path = "../protocol" }
+# Parallel folder walk (the walker inside ripgrep).
+ignore = "0.4"
+
+# Low-priority worker threads (job/priority.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile.workspace = true

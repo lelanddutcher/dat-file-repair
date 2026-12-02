@@ -27,15 +27,21 @@ We use samples only to test DATfix. We never commit media to the repository.
 
 ### Build and test
 
-You need stable Rust and Node.js.
+You need stable Rust. The desktop app also needs Node.js (for the Tauri command-line tool),
+Trunk (`cargo install trunk`) and the WebAssembly target (`rustup target add
+wasm32-unknown-unknown`).
 
 ```sh
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release -p datfix
-cd app && npm ci && cargo tauri build
+cd app && npm ci && npx tauri build
 ```
+
+The app's interface (`app/ui`) is Rust compiled to WebAssembly. Most of it is a shell shared
+with a sibling project and copied in by `scripts/sync-ui-shell.sh`; do not edit `app/ui/shell` or
+`app/protocol` by hand. See `docs/dev/ui-shell.md`.
 
 CI runs the first three on macOS, Windows and Linux.
 

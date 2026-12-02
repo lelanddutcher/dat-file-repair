@@ -165,12 +165,17 @@ start-up, so a rename is a one-line change (plus `identifier` if the bundle id s
 
 ```sh
 cd app
-npm ci                                   # once; installs Vite, TypeScript and the Tauri JS API
-cargo tauri dev                          # runs Vite and the app with hot reload of the page
-npm run typecheck                        # TypeScript check
+npm ci                                   # once; installs the Tauri command-line tool only
+cargo tauri dev                          # Trunk serves the page; the app reloads it on change
+cd ui && trunk build --release           # the Leptos page, into app/dist
+npx tauri build --debug --no-bundle      # an app with the page built in, for scripted runs
 cargo tauri build --bundles app          # quick release .app for this Mac only
 cargo tauri build --target universal-apple-darwin   # .app + .dmg for Apple Silicon and Intel
 ```
+
+The page is Rust (Leptos, compiled to WebAssembly); see `docs/dev/ui-shell.md`. The TypeScript
+page and its Vite build were removed in M4 (2026-12-02); notes below that name `app/src/*.ts`
+describe that older page.
 
 - The universal build needs both Rust targets: `rustup target add x86_64-apple-darwin`.
 - Outputs land in the workspace `target/`, for example
@@ -178,7 +183,7 @@ cargo tauri build --target universal-apple-darwin   # .app + .dmg for Apple Sili
 - The app is a workspace member but not a `default-members` entry. Plain `cargo build`, `test`
   and `clippy` at the root skip it, because it needs `app/dist` (the built page) and, on Linux,
   WebKitGTK. Check it with `cargo clippy -p datfix-app --all-targets -- -D warnings` after
-  `npm run build`.
+  `trunk build` in `app/ui`.
 - Media tests: `DATFIX_APP_DAT=<.DAT> DATFIX_APP_REFS=<folder> DATFIX_APP_OUT=<folder>
   [DATFIX_APP_BIG_DAT=<multi-GB .DAT>] cargo test --release -p datfix-app -- --nocapture`.
 
@@ -620,3 +625,67 @@ A card image written by macOS (Mac at UTC-05:00) stored the creation time as 02:
 byte of UTC+05:00 for a file created at 16:33 local. The UTC instant (21:33) is right, but the
 zone is not the Mac's. A Canon name time combined with that zone is off by twice the zone. Test
 dates on macOS-written images against the UTC instant, not the zone.
+
+## Leptos interface and job model (M4, 2026-12-02)
+
+The TypeScript page was replaced by a Rust page: Leptos compiled to WebAssembly, built by Trunk.
+Most of it is a shell shared with FootageFix and copied in by `scripts/sync-ui-shell.sh`
+(`docs/dev/ui-shell.md`). The back-end gained FootageFix's job model (`app/src-tauri/src/job/`).
+
+### What the job model does for DATfix
+
+- **Ingest.** Dropped folders are walked with no depth or file limit (`job/walk.rs`, the
+  `ignore` crate's parallel walker). Only `.DAT` files become rows. The healthy `.MP4` clips
+  beside them are not rows: the diagnosis searches the `.DAT`'s folder (or its card) for a clip
+  that fits, else uses the built-in settings (`job/dat.rs`).
+- **Indexes are read once.** The diagnosis reads each `.DAT`'s `repi` index; the job keeps the
+  last 16 indexes and hands them to the repair, so a large file is not walked twice.
+- **Statuses.** Ready, Needs clip (no clip fits and no built-in settings match), Unsupported
+  (not a Canon `.DAT`, or empty), then Recovered, Partly or Failed. A cut-off end alone is
+  Recovered with the note "ends early · last 0.4 s never saved"; a damaged gap or decode errors
+  make it Partly; a failed score gate makes it Failed (the file is kept).
+- **Crash resume.** The job file is rewritten at most twice a second. After a `kill -9`, the
+  next start reopens the job paused, deletes the outputs of repairs that were in work (and the
+  engine's `.datfix-partial` files next to them), and re-queues them. Checked on 10 corpus files:
+  killed after 3 repairs, resumed, all 10 recovered.
+- **Card rescue.** `card_rescue` copies the checked recordings and the card's healthy clips into
+  a folder (default `Movies/DATfix/Rescued <card>`), refuses a folder on a camera card, and adds
+  the copies to the job with their `RecordingHint` (original name and card times) and the clips
+  folder as the place to search for settings.
+- **Settings.** The output setting moved to the protocol's `Settings`. A settings file from
+  DATfix 0.1 keeps its output choice (`job/persist.rs`).
+
+### Dev hooks (replace the TypeScript ones above)
+
+- `DATFIX_DEV_AUTORUN='{"job": {…}}'` drives the job (the shell's `dev.rs`): `roots`, `start`,
+  `resume`, `themes` (`["light","dark"]`), `pauseMs`, `group`, `m2` (the Strips zoom stops, the
+  detail band, the List with the inspector, or the one-file hero), `exportCsv`, `exportJson`,
+  `synthetic`. Each screen prints `DATFIX_DEV_REPORT {"screen":…,"theme":…}`; the run ends with
+  `{"final":{…counts…}}`.
+- `DATFIX_DEV_AUTORUN='{"card": {…}}'` drives the card screen (`app/ui/src/card.rs`): `image`,
+  `themes`, `pauseMs`, `uncheck` (how many found recordings to uncheck), `outDir`, `rescue`,
+  `repair`. Screens: `card-choose`, `card-results`, `card-rescued`, `card-repaired`.
+- `DATFIX_DEV_JOB_DIR` keeps a scripted run's job apart from the real one;
+  `DATFIX_DEV_WINDOW=1024x700` sets the window size; `DATFIX_DEV_SLOW_MS` slows repair progress.
+- A scripted run needs the page built in: `npx tauri build --no-bundle` (or `--debug`).
+
+### Gotchas met
+
+- **Screenshots of an always-on-top window.** The window id helper must not filter on layer 0
+  (the window is on layer 3), and it must take the largest on-screen window of the process: the
+  first match was a 1200 × 30 strip, the next a blank 500 × 500 helper window.
+- **The bundled ffmpeg has no `image2` file muxer.** To pull a check frame by hand, write JPEG to
+  a pipe: `-c:v mjpeg -f image2pipe - > frame.jpg`.
+- **CSS class names are shared with the shell.** A DATfix button styled `.ghost` picked up the
+  shell's `.ghost` (the faint strips behind the drop card: `position:absolute`) and jumped into
+  the title bar. Prefix or choose names the shell does not use.
+- **The card map draws positions.** Each mark has one width, so a reader does not take it for a
+  size; the size is in the mark's tooltip.
+- **A test card's 0-byte entry may not match its recording.** The match uses the time in the
+  Canon name or the entry's creation time; a file copied onto a test image gets today's creation
+  time, so `LAD18029.DAT` (no time in its name) was listed as "Not listed" (`recovered_<offset>`).
+  A real camera card does not have this problem.
+- **Lost features (for now).** The old page's per-file Advanced options (rotation, keep the
+  reference clip's metadata), "Save as" for one file, and the "leftover files" cleanup prompt are
+  not in the new page. The command line keeps rotation and metadata; crash resume deletes the
+  job's own partial files.
