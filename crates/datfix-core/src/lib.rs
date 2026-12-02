@@ -25,6 +25,7 @@
 pub mod carve;
 pub mod codec;
 pub mod error;
+pub mod ffmpeg;
 pub mod fourcc;
 pub mod hybrid;
 pub mod inspect;
@@ -38,6 +39,7 @@ pub mod repi;
 pub mod select;
 pub mod timeline;
 pub mod timing;
+pub mod verify;
 pub mod volume;
 
 pub use error::{Error, Reason, Result, UserMessage};

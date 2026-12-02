@@ -12,21 +12,26 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use datfix_core::Error as CoreError;
+use datfix_core::ffmpeg::{self, DecodeCheck, DecodeCoverage, Probe, ToolSource};
 use datfix_core::inspect::{InspectReport, inspect_with};
 use datfix_core::layout::{self, DatLayout};
 use datfix_core::mp4::reference::Reference;
 use datfix_core::read_at::FileSource;
 use datfix_core::repair::{
-    self, Checked, DateSource, Event, Phase, RecordingHint, RefKind, ReferenceSource,
-    RepairOptions, Rotation, SearchOptions, Verdict, check_reference, choose_profile,
+    self, Checked, DateSource, Event, LostKind, Phase, RecordingHint, RefKind, ReferenceSource,
+    RepairOptions, RepairReport, Rotation, SearchOptions, Verdict, check_reference, choose_profile,
     search_references,
 };
+use datfix_core::verify::{self, Grade};
+use datfix_core::volume::{self, VolumeInfo};
 // Re-exported so `commands.rs` can cache indexes without importing the engine itself.
 pub use datfix_core::repi::DatIndex;
 use serde::{Deserialize, Serialize};
 
 /// Card recovery: scan a card image, copy recordings off it, image a card.
 pub mod card;
+/// Where a repaired file goes: next to the original, or a chosen folder.
+pub mod output;
 
 /// How many candidate clips a folder search checks before it gives up.
 const MAX_CANDIDATES: usize = 60;
@@ -69,8 +74,23 @@ pub struct DatSummary {
     pub video_frames: u64,
     /// True when the last group of samples was cut off mid-write.
     pub cut_off: bool,
+    /// Camera model and recording mode, for grouping files from the same camera.
+    pub fingerprint: Fingerprint,
 }
 
+/// The camera and the recording mode of a file. Files with the same `key` came from the same
+/// camera body in the same mode, so one healthy clip serves them all.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Fingerprint {
+    /// The camera as people know it ("Canon EOS R5 Mark II"), when the file names it.
+    pub model: Option<String>,
+    /// The recording mode in plain words, for example "HEVC 119.88p, 4 channels 24-bit PCM".
+    /// The resolution is included after a repair (the `.DAT` itself does not record it).
+    pub mode: String,
+    /// A stable grouping key: body code, layout family, codec, frame rate and sound.
+    pub key: String,
+}
 /// Where the decoder settings for one `.DAT` come from.
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -143,8 +163,98 @@ pub struct RepairOutcome {
     pub rotation_degrees: Option<u32>,
     /// Reference-clip metadata left out of the file, for "Details".
     pub withheld_metadata: Vec<String>,
+    /// Stretches of the recording missing from the file: damaged gaps and the cut-off end.
+    pub lost: Vec<LostSpanView>,
+    /// One entry per track of the repaired file.
+    pub tracks: Vec<TrackResult>,
+    /// Camera model and recording mode (with the resolution).
+    pub fingerprint: Fingerprint,
+    /// Seconds one video frame lasts.
+    pub frame_seconds: f64,
+    /// The decode check of the repaired file.
+    pub decode: DecodeView,
+    /// How complete the repair is, out of 1000.
+    pub score: ScoreView,
 }
 
+/// A stretch of the recording that is missing from the repaired file.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LostSpanView {
+    /// "gap" (damaged or unreadable part inside) or "truncation" (the end was cut off).
+    pub kind: &'static str,
+    /// Seconds on the repaired file's timeline. A gap lies inside the file, where the picture
+    /// holds and the sound is silent. A cut-off end starts at the file's end.
+    pub from: f64,
+    pub to: f64,
+    pub frames: u64,
+    /// True when the length is an estimate (a cut-off end, or a gap measured from bytes).
+    pub estimated: bool,
+    /// One plain sentence.
+    pub message: String,
+}
+
+/// One track of the repaired file.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackResult {
+    /// "video", "audio", "timecode" or "metadata".
+    pub kind: &'static str,
+    /// The sample format, for example "hvc1", "ipcm", "tmcd".
+    pub codec: String,
+    /// "recovered", or "trimmed" when samples past the video's end were removed.
+    pub state: &'static str,
+    /// Where its decoder settings came from: "clip", "builtin" or "rebuilt" (written from
+    /// Canon's conventions because the clip lacks the track).
+    pub settings: &'static str,
+    pub seconds: f64,
+    pub samples: u64,
+    /// Frames the checker decoded (video only, when it ran).
+    pub decoded_frames: Option<u64>,
+    /// One plain sentence, when there is something to say.
+    pub why: Option<String>,
+}
+
+/// The program that checks a repaired file by decoding it (ffmpeg and ffprobe).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checker {
+    pub found: bool,
+    /// "bundled" (ships with the app), "env" (`DATFIX_FFMPEG`) or "path".
+    pub source: Option<ToolSource>,
+    pub path: Option<PathBuf>,
+    /// ffprobe, which counts the frames. Found the same way.
+    pub probe_found: bool,
+}
+
+/// How the decode check of a repaired file went, ready to show.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecodeView {
+    /// "clean", "errors", "failed", "stopped" or "skipped" (no checker).
+    pub status: &'static str,
+    /// Lines ffmpeg reported as errors.
+    pub errors: u32,
+    /// One plain sentence.
+    pub summary: String,
+    /// ffmpeg's first error line, for "Details".
+    pub first_error: Option<String>,
+}
+
+/// The score of a repaired file.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreView {
+    /// 0 to 1000.
+    pub total: u32,
+    /// "recovered", "partial" or "failed".
+    pub grade: Grade,
+    /// "Recovered", "Partly recovered" or "Check failed".
+    pub label: &'static str,
+    /// One line per part: "Duration 400/400: ...".
+    pub parts: Vec<verify::ScorePart>,
+    pub gate_failures: Vec<String>,
+}
 /// Per-file choices from the page's "Advanced" section.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,13 +280,15 @@ pub enum Progress {
     /// A new stage started. `label` is ready to show.
     #[serde(rename_all = "camelCase")]
     Stage { stage: Stage, label: String },
-    /// Progress inside the current stage. `unit` is "bytes" or "frames".
+    /// Progress inside the current stage. `unit` is "bytes" or "frames". `fraction` is the
+    /// whole file's progress, 0 to 1, across every stage of a repair (null outside a repair).
     #[serde(rename_all = "camelCase")]
     Step {
         stage: Stage,
         done: u64,
         total: u64,
         unit: &'static str,
+        fraction: Option<f64>,
     },
     /// A clip was checked and does not fit (folder search). `reason` is plain words.
     #[serde(rename_all = "camelCase")]
@@ -194,6 +306,8 @@ pub enum Stage {
     CheckingReference,
     AnalyzingVideo,
     Writing,
+    /// Decoding the repaired file with ffmpeg and counting its frames with ffprobe.
+    Checking,
 }
 
 /// An error the page can show as-is: a title, an explanation, and the next step.
@@ -251,6 +365,335 @@ pub type AppResult<T> = Result<T, AppError>;
 pub fn capabilities() -> Capabilities {
     Capabilities {
         reference_free: true,
+    }
+}
+
+/// Tells the engine where the bundled `ffmpeg` and `ffprobe` are: the folder of the app's own
+/// executable, where Tauri puts `externalBin` sidecars (`Contents/MacOS` in a macOS bundle, the
+/// install folder on Windows). Call once at start-up.
+pub fn use_bundled_tools() {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        ffmpeg::set_bundled_dir(dir);
+    }
+}
+
+/// Which ffmpeg the decode checks use, if any.
+pub fn checker() -> Checker {
+    let tool = ffmpeg::find_ffmpeg();
+    Checker {
+        found: tool.is_some(),
+        source: tool.as_ref().map(|t| t.source),
+        path: tool.map(|t| t.path),
+        probe_found: ffmpeg::find_ffprobe().is_some(),
+    }
+}
+
+/// What the checks of a repaired file found.
+pub struct CheckResult {
+    pub decode: DecodeView,
+    pub probe: Option<Result<Probe, String>>,
+    pub score: ScoreView,
+}
+
+/// Checks a repaired file: ffprobe counts its frames and stream lengths, ffmpeg decodes it
+/// (every frame up to 2 GB, else pieces at 10, 50 and 90 % and the end), and the result is
+/// scored out of 1000. Stops when `cancel` is set; the file is kept either way.
+pub fn check_repaired(
+    report: &RepairReport,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(Progress),
+) -> CheckResult {
+    let have_tools = ffmpeg::find_ffmpeg().is_some() || ffmpeg::find_ffprobe().is_some();
+    if have_tools {
+        on_progress(Progress::Stage {
+            stage: Stage::Checking,
+            label: stage_label(None).into(),
+        });
+    }
+    let size = report.bytes_written;
+    // Counting frames decodes the video, as slow as the decode check; above 2 GB the counts
+    // come from the file's own tables instead.
+    let probe = ffmpeg::probe(
+        &report.output,
+        size <= ffmpeg::FULL_DECODE_LIMIT,
+        Some(cancel),
+    );
+    let check = if probe
+        .as_ref()
+        .is_some_and(|p| matches!(p, Err(e) if e == ffmpeg::CANCELLED))
+    {
+        None
+    } else {
+        ffmpeg::decode_check_until(&report.output, report.duration_seconds, false, Some(cancel))
+    };
+    let probe = probe.filter(|p| !matches!(p, Err(e) if e == ffmpeg::CANCELLED));
+    let s = verify::score(report, probe.as_ref(), check.as_ref());
+    let score = ScoreView {
+        total: s.total,
+        grade: s.grade,
+        label: match s.grade {
+            Grade::Recovered => "Recovered",
+            Grade::Partial => "Partly recovered",
+            Grade::Failed => "Check failed",
+        },
+        parts: s.parts,
+        gate_failures: s.gate_failures,
+    };
+    CheckResult {
+        decode: decode_view(check),
+        probe,
+        score,
+    }
+}
+
+fn decode_view(check: Option<DecodeCheck>) -> DecodeView {
+    let Some(c) = check else {
+        return DecodeView {
+            status: "skipped",
+            errors: 0,
+            summary: if ffmpeg::find_ffmpeg().is_some() {
+                "The check was stopped. The repaired file was kept.".into()
+            } else {
+                "Not checked: the video checker (ffmpeg) is missing from this install. \
+                 Reinstall DATfix to check repairs."
+                    .into()
+            },
+            first_error: None,
+        };
+    };
+    let what = match c.coverage {
+        DecodeCoverage::Full => "every frame",
+        DecodeCoverage::Sampled => "samples from the start, middle and end",
+        DecodeCoverage::FirstFrame => "the first frame",
+    };
+    let (status, summary) = if c.first_error.as_deref() == Some(ffmpeg::CANCELLED) {
+        (
+            "stopped",
+            "The check was stopped. The repaired file was kept.".to_string(),
+        )
+    } else if c.open_failed {
+        (
+            "failed",
+            "The checker could not open the repaired file.".to_string(),
+        )
+    } else if c.errors == 0 {
+        ("clean", format!("Checked: {what} decodes without errors."))
+    } else {
+        (
+            "errors",
+            format!(
+                "Checked {what}: {} decode error{}. Some frames may show damage.",
+                c.errors,
+                if c.errors == 1 { "" } else { "s" }
+            ),
+        )
+    };
+    DecodeView {
+        status,
+        errors: c.errors,
+        summary,
+        first_error: c.first_error,
+    }
+}
+
+/// The camera and recording mode of a file, from what the `.DAT` shows and, after a repair,
+/// the video size.
+pub fn fingerprint(lay: Option<&DatLayout>, size: Option<(u32, u32)>) -> Fingerprint {
+    let Some(lay) = lay else {
+        return Fingerprint {
+            model: None,
+            mode: "Unknown recording mode".into(),
+            key: "unknown".into(),
+        };
+    };
+    let codec = match lay.codec.map(|c| c.0) {
+        Some(c) if c == *b"hvc1" => "HEVC",
+        Some(c) if c == *b"avc1" => "H.264",
+        _ => "Video",
+    };
+    let rate = lay
+        .frame_rate
+        .map(|r| format!("{}p", layout::fps_text(r.fps())));
+    let sound = match lay.family {
+        layout::Family::C => format!("{} channels 24-bit PCM", lay.pcm_streams),
+        layout::Family::B => "16-bit PCM sound".into(),
+        layout::Family::BPrime => "AAC sound".into(),
+        layout::Family::A => "no sound".into(),
+        layout::Family::Unknown => "unknown sound".into(),
+    };
+    let mut mode = Vec::new();
+    if let Some((w, h)) = size {
+        mode.push(layout::resolution_text(w, h));
+    }
+    mode.push(codec.to_string());
+    if let Some(r) = &rate {
+        mode.push(r.clone());
+    }
+    let mode = format!("{}, {sound}", mode.join(" "));
+    let key = format!(
+        "{}|{:?}|{}|{}|{}",
+        lay.body_code.map(|c| layout::hex(&c)).unwrap_or_default(),
+        lay.family,
+        lay.codec.map(|c| c.to_string()).unwrap_or_default(),
+        lay.frame_rate
+            .map(|r| format!("{}/{}", r.timescale, r.frame_duration))
+            .unwrap_or_default(),
+        lay.pcm_streams,
+    );
+    Fingerprint {
+        model: lay.camera(),
+        mode,
+        key,
+    }
+}
+
+/// The lost spans of a repair, in plain words.
+fn lost_views(report: &RepairReport) -> Vec<LostSpanView> {
+    report
+        .lost_spans()
+        .into_iter()
+        .map(|s| {
+            let len = s.to - s.from;
+            let (kind, message) = match s.kind {
+                LostKind::Gap => (
+                    "gap",
+                    format!(
+                        "{} lost at {}: part of the file was damaged or could not be read. The \
+                         picture holds and the sound is silent for that time.",
+                        seconds_text(len, s.estimated),
+                        clock(s.from)
+                    ),
+                ),
+                LostKind::Truncation => (
+                    "truncation",
+                    format!(
+                        "The recording was cut off at {}. At least {} of the last half-second \
+                         block was never written to the card.",
+                        clock(s.from),
+                        seconds_text(len, false)
+                    ),
+                ),
+            };
+            LostSpanView {
+                kind,
+                from: s.from,
+                to: s.to,
+                frames: s.frames,
+                estimated: s.estimated,
+                message,
+            }
+        })
+        .collect()
+}
+
+/// One entry per track, with the decoded frame count for the video.
+fn track_results(report: &RepairReport, probe: Option<&Probe>) -> Vec<TrackResult> {
+    report
+        .tracks
+        .iter()
+        .map(|t| {
+            let kind = match &t.handler.0 {
+                b"vide" => "video",
+                b"soun" => "audio",
+                b"tmcd" => "timecode",
+                _ => "metadata",
+            };
+            let settings = match report.reference_kind {
+                RefKind::User => "clip",
+                RefKind::Hybrid if kind == "video" => "clip",
+                RefKind::Hybrid => "rebuilt",
+                RefKind::Profile => "builtin",
+            };
+            let trimmed = t.trimmed_samples > 0;
+            let why = if trimmed {
+                Some(format!(
+                    "{} sample{} past the end of the video {} removed, so the sound stays in sync.",
+                    t.trimmed_samples,
+                    if t.trimmed_samples == 1 { "" } else { "s" },
+                    if t.trimmed_samples == 1 {
+                        "was"
+                    } else {
+                        "were"
+                    }
+                ))
+            } else if settings == "rebuilt" {
+                Some(
+                    "The healthy clip has no matching track, so DATfix wrote its settings from \
+                     Canon's conventions."
+                        .into(),
+                )
+            } else {
+                None
+            };
+            TrackResult {
+                kind,
+                codec: t.codec.to_string(),
+                state: if trimmed { "trimmed" } else { "recovered" },
+                settings,
+                seconds: t.duration_seconds,
+                samples: t.samples,
+                decoded_frames: (kind == "video")
+                    .then(|| probe.and_then(|p| p.video()).and_then(|v| v.frames_counted))
+                    .flatten(),
+                why,
+            }
+        })
+        .collect()
+}
+
+/// "0.50 s", or "about 0.50 s" for an estimate.
+fn seconds_text(s: f64, estimated: bool) -> String {
+    format!("{}{s:.2} s", if estimated { "about " } else { "" })
+}
+
+/// "1:02.35" (minutes, seconds).
+fn clock(s: f64) -> String {
+    let m = (s / 60.0).floor();
+    format!("{}:{:05.2}", m as u64, s - m * 60.0)
+}
+
+/// Whole-file progress across the stages of a repair: each stage owns a slice of 0..1.
+struct FileProgress {
+    checks: bool,
+    last: f64,
+}
+
+impl FileProgress {
+    /// Start and width of a stage's slice.
+    fn slice(&self, stage: Stage) -> (f64, f64) {
+        let end = if self.checks { 0.85 } else { 1.0 };
+        match stage {
+            Stage::Indexing => (0.0, 0.2),
+            Stage::CheckingReference => (0.2, 0.05),
+            Stage::AnalyzingVideo => (0.25, 0.1),
+            Stage::Writing => (0.35, end - 0.35),
+            Stage::Checking => (0.85, 0.15),
+        }
+    }
+
+    /// Adds `fraction` to a step. Never goes backwards.
+    fn apply(&mut self, mut p: Progress) -> Progress {
+        if let Progress::Step {
+            stage,
+            done,
+            total,
+            ref mut fraction,
+            ..
+        } = p
+        {
+            let (start, width) = self.slice(stage);
+            let inside = if total == 0 {
+                0.0
+            } else {
+                (done as f64 / total as f64).min(1.0)
+            };
+            self.last = self.last.max(start + width * inside);
+            *fraction = Some(self.last);
+        }
+        p
     }
 }
 
@@ -329,11 +772,29 @@ pub fn auto_search_dirs(dat: &Path) -> (Vec<PathBuf>, bool) {
     // A camera card has a DCIM (or XFVC, PRIVATE, CONTENTS) folder at its top. A plain drive
     // root does not count: searching a whole external disk would take far too long.
     for dir in parent.ancestors().take(4) {
-        if CARD_MARKERS.iter().any(|m| dir.join(m).is_dir()) {
+        if has_card_marker(dir) {
             return (vec![dir.to_path_buf()], true);
         }
     }
     (vec![parent.to_path_buf()], false)
+}
+
+/// True when `dir` holds a folder named exactly `DCIM`, `XFVC`, `PRIVATE` or `CONTENTS`. The
+/// names are compared exactly, by listing the folder: on a case-insensitive disk `/PRIVATE`
+/// would otherwise match macOS's `/private`. The system's top folder never counts.
+pub(crate) fn has_card_marker(dir: &Path) -> bool {
+    if cfg!(unix) && dir.parent().is_none() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|e| {
+        e.file_name()
+            .to_str()
+            .is_some_and(|n| CARD_MARKERS.contains(&n))
+            && e.path().is_dir()
+    })
 }
 
 /// Searches folders for a clip that fits the `.DAT`. When none fits, falls back to the
@@ -429,29 +890,15 @@ pub fn remove_partials(paths: &[PathBuf]) -> AppResult<u64> {
     repair::remove_partials(paths).map_err(map_error)
 }
 
-/// Picks an output path that does not exist yet: `<dir>/<stem>_repaired.mp4`, then
-/// `<stem>_repaired (2).mp4` and so on. `dir` defaults to the `.DAT`'s folder. `taken` holds
-/// paths already promised to other files in the same batch.
+/// A free output path for a `.DAT` in `dir` (default: the `.DAT`'s folder): `<stem>_repaired.mp4`,
+/// then `<stem>_repaired-2.mp4` and so on. `taken` holds paths already promised to other files
+/// in the same batch. [`output::plan_output`] also checks that the folder can take the file.
 pub fn suggest_output(dat: &Path, dir: Option<&Path>, taken: &[PathBuf]) -> PathBuf {
     let dir = dir
         .map(Path::to_path_buf)
         .or_else(|| dat.parent().map(Path::to_path_buf))
         .unwrap_or_default();
-    let stem = dat
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("recording");
-    (1..)
-        .map(|n| {
-            let name = if n == 1 {
-                format!("{stem}_repaired.mp4")
-            } else {
-                format!("{stem}_repaired ({n}).mp4")
-            };
-            dir.join(name)
-        })
-        .find(|p| !p.exists() && !taken.contains(p))
-        .expect("an unused name exists")
+    output::unique_name(dat, &dir, taken)
 }
 
 /// Runs a full repair. Blocks until done; call it from a background thread.
@@ -473,6 +920,12 @@ pub fn repair(
     on_progress: &mut dyn FnMut(Progress),
 ) -> AppResult<RepairOutcome> {
     preflight(dat, output)?;
+    let stop = Arc::clone(&cancel);
+    let mut whole = FileProgress {
+        checks: ffmpeg::find_ffmpeg().is_some() || ffmpeg::find_ffprobe().is_some(),
+        last: 0.0,
+    };
+    let on_progress = &mut |p: Progress| on_progress(whole.apply(p));
     let opts = RepairOptions {
         // Never replace an existing file. `suggest_output` picks a free name.
         overwrite: false,
@@ -497,7 +950,24 @@ pub fn repair(
         .iter()
         .filter(|t| t.handler.0 == *b"soun")
         .count();
+    let check = check_repaired(&report, &stop, on_progress);
+    on_progress(Progress::Step {
+        stage: Stage::Checking,
+        done: 1,
+        total: 1,
+        unit: "files",
+        fraction: None,
+    });
+    let lost = lost_views(&report);
+    let tracks = track_results(&report, check.probe.as_ref().and_then(|p| p.as_ref().ok()));
+    let fingerprint = fingerprint(Some(&report.layout), report.video_size);
     Ok(RepairOutcome {
+        lost,
+        tracks,
+        fingerprint,
+        frame_seconds: report.frame_seconds,
+        decode: check.decode,
+        score: check.score,
         output: report.output,
         settings: report.settings,
         rebuilt: report.rebuilt,
@@ -622,6 +1092,23 @@ fn preflight(dat: &Path, output: &Path) -> AppResult<()> {
     if same_name || same_file {
         return Err(map_error(CoreError::OutputIsInput));
     }
+    // Never write onto the memory card the `.DAT` is being rescued from.
+    if let (Some(a), Some(b)) = (
+        dat.parent().and_then(output::card_root),
+        output.parent().and_then(output::card_root),
+    ) && a == b
+    {
+        return Err(AppError::new(
+            "output_on_card",
+            "Choose a folder that is not on the memory card",
+            format!(
+                "{} is on the memory card the .DAT file is on. DATfix never writes to the card \
+                 it is rescuing.",
+                output.display()
+            ),
+            "Choose a folder on your computer's drive in Settings.",
+        ));
+    }
     let dir = output.parent().unwrap_or(Path::new("."));
     if !dir.is_dir() {
         return Err(AppError::new(
@@ -656,7 +1143,7 @@ fn forward(ev: &Event, on_progress: &mut dyn FnMut(Progress)) {
     let p = match ev {
         Event::Phase { phase, .. } => Progress::Stage {
             stage: stage(*phase),
-            label: stage_label(*phase).into(),
+            label: stage_label(Some(*phase)).into(),
         },
         Event::Progress { phase, done, total } => Progress::Step {
             stage: stage(*phase),
@@ -667,6 +1154,7 @@ fn forward(ev: &Event, on_progress: &mut dyn FnMut(Progress)) {
             } else {
                 "bytes"
             },
+            fraction: None,
         },
         Event::ReferenceRejected {
             path, user_reason, ..
@@ -691,12 +1179,14 @@ fn stage(p: Phase) -> Stage {
     }
 }
 
-fn stage_label(p: Phase) -> &'static str {
+/// The label of a stage; `None` is the check after the repair, which the engine does not run.
+fn stage_label(p: Option<Phase>) -> &'static str {
     match p {
-        Phase::Indexing => "Reading the recovery index",
-        Phase::CheckingReference => "Checking the reference clip",
-        Phase::AnalyzingVideo => "Reading the video frames",
-        Phase::Writing => "Writing the repaired video",
+        Some(Phase::Indexing) => "Reading the recovery index",
+        Some(Phase::CheckingReference) => "Checking the reference clip",
+        Some(Phase::AnalyzingVideo) => "Reading the video frames",
+        Some(Phase::Writing) => "Writing the repaired video",
+        None => "Checking that the repaired video plays",
     }
 }
 
@@ -743,6 +1233,7 @@ fn describe(dat: &Path, r: &InspectReport) -> DatSummary {
         frame_rate: r.estimated_fps.map(layout::fps_text),
         video_frames: r.video_frames,
         cut_off: r.truncation.is_some(),
+        fingerprint: fingerprint(r.layout.as_ref(), None),
     }
 }
 
@@ -837,9 +1328,9 @@ mod tests {
         assert_eq!(first, dir.path().join("A001_repaired.mp4"));
         std::fs::write(&first, b"x").unwrap();
         let second = suggest_output(&dat, None, &[]);
-        assert_eq!(second, dir.path().join("A001_repaired (2).mp4"));
+        assert_eq!(second, dir.path().join("A001_repaired-2.mp4"));
         let third = suggest_output(&dat, None, std::slice::from_ref(&second));
-        assert_eq!(third, dir.path().join("A001_repaired (3).mp4"));
+        assert_eq!(third, dir.path().join("A001_repaired-3.mp4"));
     }
 
     #[test]

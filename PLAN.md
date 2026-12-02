@@ -11,6 +11,9 @@ Status (2026-11-27): **M0–M5 done. v0.1.0 is public.**
   read-error paths handled. Reference metadata is not copied (privacy). Dates, rotation, AAC hybrids.
 - Card recovery: `datfix scan` and the app's "Recover from a memory card" find deleted and 0-byte
   `.DAT`s in a card image, rejoin split recordings, restore original names and times.
+- M4 prep for the new UI (2026-12-01): the app bundles LGPL ffmpeg/ffprobe, checks and scores each
+  repair, reports lost spans, per-track results and a camera fingerprint, and saves next to the
+  original with a safe fallback. Releases build on local machines (`docs/dev/releasing.md`).
 - Open (see `docs/backlog/next.md`): Windows code signing, Mac signing in CI, admin-password card
   imaging, Premiere test, card time-zone check on a real Canon card, camcorder (Vixia) `.DAT` reports.
 

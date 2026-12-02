@@ -98,16 +98,27 @@ video settings and rebuilds the audio and timecode tracks. It tells you when it 
 ### 3. Save and repair
 
 By default the repaired video goes next to the `.DAT`, named `<name>_repaired.mp4`. DATfix never
-replaces an existing file; it adds `(2)`, `(3)` and so on. To pick another place, choose a folder
-or a file name in step 3.
+replaces an existing file; it names the next one `<name>_repaired-2.mp4`, then `-3` and so on. To
+pick another place, choose a folder or a file name in step 3. DATfix remembers the folder you
+choose.
 
-Press **Repair**. The progress bar shows the three steps: checking the settings, reading the video
-frames and writing the repaired video. You can stop at any time. A stopped repair leaves no partial
+DATfix saves in your `Movies/DATfix` folder (`Videos/DATfix` on Windows), or in the folder you
+chose, when the `.DAT`'s own folder cannot take the file. A one-line note under the file says why:
+
+- the `.DAT` is on the camera's memory card (DATfix never writes to the card it is rescuing);
+- the folder is read-only;
+- the drive is FAT32 and the video is 4 GB or larger;
+- the drive does not have enough free space.
+
+Press **Repair**. The progress bar shows the steps: checking the settings, reading the video
+frames, writing the repaired video, and checking that it plays. You can stop at any time. A stopped repair leaves no partial
 file behind.
 
 ![A repair in progress: step 2 of 3, reading the video frames](img/04-progress.png)
 
-When it finishes, DATfix shows "Your video is repaired." and the recovered length. Click
+When it finishes, DATfix shows "Your video is repaired." and the recovered length. It then checks
+the new file with its own copy of FFmpeg: it decodes the video, counts the frames, and gives a
+score out of 1000. A cut-off end or a damaged part is listed with its time. Click
 **Show in Finder** (macOS) or **Show in Explorer** (Windows) to find the file.
 
 Open **Details** under the result to see:

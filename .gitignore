@@ -11,3 +11,5 @@ target/
 node_modules/
 .DS_Store
 /dist/
+# ffmpeg/ffprobe sidecars, built by scripts/build-ffmpeg.sh (docs/dev/ffmpeg-bundling.md)
+/app/src-tauri/binaries/

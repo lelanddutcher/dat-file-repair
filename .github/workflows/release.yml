@@ -8,10 +8,12 @@
 #   datfix-cli-<v>-x86_64-pc-windows-msvc.zip
 #   SHA256SUMS.txt                               checksum of every file above
 #
+# NOT USED. Releases are built on local machines with scripts/release-local.sh
+# (docs/dev/releasing.md): the maintainer decided on 2026-11-30 that builds do not run on
+# GitHub-hosted runners. This workflow also lacks the bundled ffmpeg sidecars. It keeps only a
+# manual trigger, as a reference; do not add push, tag or pull-request triggers.
+#
 # Triggers:
-#   - Tag `v*` (for example v0.2.0): <v> = tag without the "v". The job fails fast unless the
-#     app and crate versions equal <v>. The assets go to a DRAFT GitHub Release; a human
-#     reviews the notes and presses Publish.
 #   - workflow_dispatch (dry run): <v> = 0.0.0-dev+<short sha>. Only the file names carry <v>;
 #     the binaries keep the version in Cargo.toml. Assets are uploaded as the run artifact
 #     `datfix-release-<v>`. No release is created.
@@ -21,8 +23,6 @@
 name: release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
