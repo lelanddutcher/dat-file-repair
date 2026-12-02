@@ -102,6 +102,11 @@ if (-not (Test-Path 'app\dist\index.html')) { throw 'app\dist is missing from th
 Push-Location app
 Run npm.cmd ci --no-audit --no-fund
 
+# Installers from earlier builds (other versions) stay in the shared target folder and would
+# make the "exactly one installer" checks below fail. Remove them first.
+$bundleDir = Join-Path $env:CARGO_TARGET_DIR "$triple\release\bundle"
+Remove-Item -Force -ErrorAction SilentlyContinue "$bundleDir\nsis\*.exe", "$bundleDir\msi\*.msi"
+
 # The bundle step can fail on a bad download of the NSIS or WiX tools. Compiled code is kept,
 # so a retry costs only the bundling.
 Step "tauri build --target $triple"
