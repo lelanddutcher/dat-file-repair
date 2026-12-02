@@ -130,7 +130,9 @@ hdiutil detach -quiet "$MNT"; trap - EXIT
 step "Update archive (Sparkle)"
 ZIP="$OUT/DATfix_${VERSION}_macos_universal.app.zip"
 xcrun stapler staple "$APP"
-spctl -a -vv "$APP" 2>&1 | grep -q "Notarized Developer ID" || { echo "the app is not notarized" >&2; exit 1; }
+# Capture first: `spctl | grep -q` fails under pipefail when grep exits before spctl is done.
+APPCHECK="$(spctl -a -vv "$APP" 2>&1)"; echo "$APPCHECK"
+[[ "$APPCHECK" == *"Notarized Developer ID"* ]] || { echo "the app is not notarized" >&2; exit 1; }
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 
