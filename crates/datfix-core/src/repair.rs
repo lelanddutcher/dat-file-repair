@@ -202,6 +202,85 @@ pub struct RepairReport {
     /// Seconds of video lost to damaged or unreadable regions (the picture holds over them).
     pub lost_seconds: f64,
     pub notes: Vec<String>,
+    /// Seconds one video frame lasts in the output (0 without a video track).
+    pub frame_seconds: f64,
+    /// True when every video frame is a keyframe (intra video; `keyframes` is then 0).
+    pub all_keyframes: bool,
+    /// Width and height of the video, from the decoder settings used.
+    pub video_size: Option<(u32, u32)>,
+    /// Body, codec, frame rate and family read from the `.DAT`.
+    pub layout: DatLayout,
+}
+
+/// A stretch of the recording that is missing from the output.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LostSpan {
+    /// `gap` (damaged or unreadable bytes inside the file) or `truncation` (the end was cut off).
+    pub kind: LostKind,
+    /// Start and end in seconds on the output's timeline. A gap lies inside the output (the
+    /// picture holds and the sound is silent over it). A cut-off end starts where the output
+    /// ends and runs past it.
+    pub from: f64,
+    pub to: f64,
+    /// Video frames lost.
+    pub frames: u64,
+    /// True when the length is an estimate rather than a measurement.
+    pub estimated: bool,
+    /// How it was measured, for "Details": `timecode`, `frame counter`, `byte estimate`, or
+    /// `interval` for a cut-off end.
+    pub method: &'static str,
+}
+
+/// See [`LostSpan::kind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LostKind {
+    Gap,
+    Truncation,
+}
+
+impl RepairReport {
+    /// Every lost stretch, in time order: the damaged gaps, then the cut-off end.
+    ///
+    /// The cut-off end is the part of the last half-second interval the camera did not finish
+    /// writing. When the cut fell inside the video group, the frames its header declared but
+    /// the file lacks are lost. When it fell in an earlier group of the interval (timecode,
+    /// metadata or sound), that interval's whole video group is lost, `frames_per_group`
+    /// frames. Anything the camera might have recorded after the power cut is unknowable, so
+    /// this is the least that was lost.
+    pub fn lost_spans(&self) -> Vec<LostSpan> {
+        let fs = self.frame_seconds;
+        let mut spans: Vec<LostSpan> = self
+            .gaps
+            .iter()
+            .filter(|g| g.lost_frames > 0)
+            .map(|g| LostSpan {
+                kind: LostKind::Gap,
+                from: (g.resumes_at_frame - g.lost_frames).max(0) as f64 * fs,
+                to: g.resumes_at_frame.max(0) as f64 * fs,
+                frames: g.lost_frames as u64,
+                estimated: g.method == "byte estimate",
+                method: g.method,
+            })
+            .collect();
+        if let Some(t) = &self.truncation {
+            let frames = match t.kind {
+                Some(k) if k.0 == *b"vide" => u64::from(t.dropped_samples),
+                _ => u64::from(self.layout.frames_per_group),
+            };
+            if frames > 0 && fs > 0.0 {
+                spans.push(LostSpan {
+                    kind: LostKind::Truncation,
+                    from: self.duration_seconds,
+                    to: self.duration_seconds + frames as f64 * fs,
+                    frames,
+                    estimated: true,
+                    method: "interval",
+                });
+            }
+        }
+        spans
+    }
 }
 
 /// Rate-limits progress events to about 200 per stage.
@@ -1211,11 +1290,13 @@ pub fn repair_from<R: ReadAt>(
         .iter()
         .find(|t| t.source.0 == *b"vide")
         .map_or(0.0, |t| t.duration_seconds);
-    let video_frames = plan
-        .plans
-        .iter()
-        .find(|p| p.repi_type.0 == *b"vide")
-        .map_or(0, |p| p.sample_count);
+    let video_plan = plan.plans.iter().find(|p| p.repi_type.0 == *b"vide");
+    let video_frames = video_plan.map_or(0, |p| p.sample_count);
+    let video_track = video_plan.map(|p| &plan.reference.tracks[p.ref_track]);
+    let frame_seconds = video_track.map_or(0.0, |t| t.sample_seconds());
+    let video_size = video_track
+        .and_then(|t| t.video.as_ref())
+        .map(|v| (u32::from(v.width), u32::from(v.height)));
     Ok(RepairReport {
         input: dat.to_path_buf(),
         reference: PathBuf::from(plan.label),
@@ -1245,6 +1326,10 @@ pub fn repair_from<R: ReadAt>(
         unreadable_bytes,
         lost_seconds,
         notes: plan.notes,
+        frame_seconds,
+        all_keyframes: plan.timing.all_sync,
+        video_size,
+        layout: plan.layout,
     })
 }
 

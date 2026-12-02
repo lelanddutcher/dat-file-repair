@@ -16,7 +16,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, asAppError, type AppError, type AppInfo, type CardScanView, type DatSummary, type DevCardRun, type PartialView, type PreparedCard, type Progress, type RecordingHint, type ReferenceMatch, type RepairChoices, type RepairOutcome, type Stage } from "./api";
+import { api, asAppError, type AppError, type AppInfo, type CardScanView, type DatSummary, type DevCardRun, type PartialView, type PreparedCard, type Progress, type RecordingHint, type ReferenceMatch, type RepairChoices, type RepairOutcome, type Settings, type Stage } from "./api";
 import { card, initCard, openCard, renderCard, scanImage, makeImage, scanDirect, cancelJob as cancelCardJob, repairAll as cardRepairAll } from "./card";
 import * as fmt from "./format";
 import { h, type Child } from "./dom";
@@ -46,7 +46,7 @@ interface RunState {
   stageLabel?: string;
   done?: number;
   total?: number;
-  unit?: "bytes" | "frames";
+  unit?: "bytes" | "frames" | "files";
   /** Start time and amount at the start of the current stage, for speed and time left. */
   stageStart?: number;
   rate?: number;
@@ -66,6 +66,10 @@ interface Item {
   output?: string;
   /** True when the person picked the output name themselves (never renamed behind their back). */
   outputChosen?: boolean;
+  /** Why the file goes somewhere other than next to the .DAT (output fallback), one line. */
+  outputNotice?: string | null;
+  /** Why no output place could be found (for example a full or FAT32 drive). */
+  outputError?: AppError;
   run: RunState;
   /** The "Advanced" options. */
   choices: RepairChoices;
@@ -74,10 +78,13 @@ interface Item {
 }
 
 const state = {
-  info: { name: "DATfix", version: "", os: "macos", capabilities: { referenceFree: false }, theme: null } as AppInfo,
+  info: { name: "DATfix", version: "", os: "macos", capabilities: { referenceFree: false }, checker: { found: true, source: null, path: null, probeFound: true }, theme: null } as AppInfo,
+  /** The saved settings (output place). */
+  settings: { output: { mode: "nextToOriginal", folder: null } } as Settings,
   items: [] as Item[],
   refChoice: { kind: "auto" } as RefChoice,
-  /** null = save next to each .DAT. */
+  /** null = save next to each .DAT (Settings "next to the original", with its fallback). A
+   *  folder = save there. Starts from the saved setting; a card rescue sets it for the session. */
   outDir: null as string | null,
   repairing: false,
   stopRequested: false,
@@ -219,15 +226,38 @@ async function setRefChoice(choice: RefChoice) {
   await Promise.all(state.items.map((i) => resolveReference(i)));
 }
 
-/** Picks a free output name for an item, in the chosen folder or next to the .DAT. */
+/** Picks a free output name for an item: in the chosen folder, or next to the .DAT with a
+ *  fallback folder (and a one-line notice) when that folder cannot take the file. */
 async function refreshOutput(item: Item) {
   const taken = state.items.filter((i) => i !== item && i.output).map((i) => i.output!);
+  item.outputNotice = null;
+  item.outputError = undefined;
   try {
-    item.output = await api.suggestOutput(item.dat, state.outDir, taken);
-  } catch {
+    if (state.outDir) {
+      item.output = await api.suggestOutput(item.dat, state.outDir, taken);
+    } else {
+      const plan = await api.planOutput(item.dat, taken);
+      item.output = plan.path;
+      item.outputNotice = plan.notice;
+    }
+  } catch (e) {
     item.output = undefined;
+    item.outputError = asAppError(e);
   }
   render();
+}
+
+/** Saves the output place as a setting, so the next start uses it too. */
+async function saveOutputSetting(folder: string | null) {
+  state.settings = {
+    ...state.settings,
+    output: folder ? { mode: "folder", folder } : { mode: "nextToOriginal", folder: state.settings.output.folder },
+  };
+  try {
+    await api.setSettings(state.settings);
+  } catch {
+    // Not saved: it still applies until the app closes.
+  }
 }
 
 async function refreshAllOutputs() {
@@ -402,6 +432,7 @@ async function chooseOutputFolder() {
   const picked = await open({ directory: true, title: "Choose where to save repaired videos" });
   if (typeof picked === "string") {
     state.outDir = picked;
+    await saveOutputSetting(picked);
     await refreshAllOutputs();
   }
 }
@@ -432,6 +463,7 @@ function render() {
   const footer = h("footer", { class: "foot" }, [
     `Free and open source · Not affiliated with Canon`,
     state.info.version ? h("span", { class: "muted" }, ` · v${state.info.version}`) : null,
+    renderAbout(),
   ]);
   if (state.view === "card") {
     root.replaceChildren(header, ...renderCard(), footer);
@@ -440,6 +472,7 @@ function render() {
   }
   const sections: (HTMLElement | null)[] = [
     header,
+    renderCheckerMissing(),
     renderFiles(),
     state.items.some((i) => i.summary) ? renderReference() : null,
     state.items.some((i) => i.summary) ? renderOutput() : null,
@@ -767,6 +800,8 @@ function renderOutput(): HTMLElement {
   if (single) {
     body.push(
       h("p", { class: "path", title: single.output ?? "" }, single.output ?? "…"),
+      single.outputNotice ? h("p", { class: "small notice", role: "status" }, single.outputNotice) : null,
+      single.outputError ? h("p", { class: "small notice" }, `${single.outputError.title}. ${single.outputError.message} ${single.outputError.nextStep}`) : null,
       h("div", { class: "row" }, [
         h("button", { id: "change-output", type: "button", disabled: state.repairing || !single.output, onclick: () => void chooseOutputFile(single) }, "Change…"),
       ]),
@@ -777,7 +812,7 @@ function renderOutput(): HTMLElement {
       h("div", { class: "row" }, [
         h("button", { id: "output-folder", type: "button", disabled: state.repairing, onclick: () => void chooseOutputFolder() }, "Choose a folder…"),
         state.outDir
-          ? h("button", { id: "output-reset", class: "link", type: "button", disabled: state.repairing, onclick: () => { state.outDir = null; void refreshAllOutputs(); } }, "Save next to each .DAT")
+          ? h("button", { id: "output-reset", class: "link", type: "button", disabled: state.repairing, onclick: () => { state.outDir = null; void saveOutputSetting(null).then(refreshAllOutputs); } }, "Save next to each .DAT")
           : null,
       ]),
     );
@@ -790,7 +825,11 @@ function renderOutput(): HTMLElement {
 }
 
 function renderItemOutput(item: Item): HTMLElement {
-  return h("p", { class: "muted small path", title: item.output ?? "" }, item.output ? `Saves as ${fmt.baseName(item.output)}` : "");
+  if (item.outputError) return h("p", { class: "small notice" }, `${item.outputError.title}. ${item.outputError.message} ${item.outputError.nextStep}`);
+  return h("div", {}, [
+    h("p", { class: "muted small path", title: item.output ?? "" }, item.output ? `Saves as ${fmt.baseName(item.output)}` : ""),
+    item.outputNotice ? h("p", { class: "small notice", role: "status" }, item.outputNotice) : null,
+  ]);
 }
 
 function renderAction(): HTMLElement {
@@ -846,14 +885,65 @@ function renderPartials(): HTMLElement | null {
   ]);
 }
 
+/** A warning when the app's own ffmpeg is missing: repairs still work, but are not checked. */
+function renderCheckerMissing(): HTMLElement | null {
+  if (state.info.checker.found) return null;
+  return h("div", { class: "notice", role: "status", id: "checker-missing" }, [
+    h("strong", {}, "The video checker is missing. "),
+    "DATfix can still repair files, but it cannot check that a repaired video plays. Reinstall DATfix to get the checker (ffmpeg) back.",
+  ]);
+}
+
+let notices: string | null = null;
+
+/** "About": the licenses of FFmpeg and the other programs that ship with the app. */
+function renderAbout(): HTMLElement {
+  const box = h("details", { class: "tech about", id: "about" }, [
+    h("summary", {}, "About and licenses"),
+    h("p", { class: "small" }, [
+      `${state.info.name} is MIT-licensed. It checks repairs with FFmpeg (LGPL 2.1), which ships with the app as separate programs. `,
+      state.info.checker.found
+        ? `Checker in use: ${state.info.checker.source === "bundled" ? "the bundled FFmpeg" : state.info.checker.source === "env" ? "DATFIX_FFMPEG" : "FFmpeg from the system PATH"}.`
+        : "Checker: missing.",
+    ]),
+    h("pre", { id: "notices" }, notices ?? "Loading…"),
+  ]);
+  box.addEventListener("toggle", () => {
+    if (!(box as HTMLDetailsElement).open || notices) return;
+    void api
+      .thirdPartyNotices()
+      .then((t) => {
+        notices = t;
+        const pre = document.getElementById("notices");
+        if (pre) pre.textContent = t;
+      })
+      .catch(() => undefined);
+  });
+  return box;
+}
+
+/** The score and decode check lines under a finished repair. */
+function checkLines(o: RepairOutcome): HTMLElement[] {
+  const d = o.decode;
+  const ok = d.status === "clean";
+  const lines = [
+    h("p", { class: ok ? "small" : "small notice", id: "decode-check" }, [ok ? h("span", { "aria-hidden": "true" }, "✓ ") : null, d.summary]),
+    h("p", { class: "small", id: "score" }, `${o.score.label} · score ${o.score.total} of 1000`),
+  ];
+  for (const s of o.lost) lines.push(h("p", { class: "small notice lost-span" }, s.message));
+  return lines;
+}
+
 /** Progress, result or error of a repair, inside the item card. */
 function renderRun(item: Item): Child {
   const r = item.run;
   if (r.status === "running") {
     const frac = r.total ? (r.done ?? 0) / r.total : 0;
-    // The index was read when the file was added, so a repair has three steps. If the file
-    // changed since, it is read again first ("Getting ready").
-    const stepNo = { indexing: 0, checkingReference: 1, analyzingVideo: 2, writing: 3 }[r.stage ?? "checkingReference"];
+    // The index was read when the file was added, so a repair has three steps, and a fourth
+    // (the decode check) when ffmpeg is there. If the file changed since, it is read again
+    // first ("Getting ready").
+    const stepNo = { indexing: 0, checkingReference: 1, analyzingVideo: 2, writing: 3, checking: 4 }[r.stage ?? "checkingReference"];
+    const steps = state.info.checker.found ? 4 : 3;
     const amount =
       r.total && r.unit === "bytes"
         ? `${fmt.bytes(r.done ?? 0)} of ${fmt.bytes(r.total)}`
@@ -863,7 +953,7 @@ function renderRun(item: Item): Child {
     const speed = r.rate && r.unit === "bytes" ? `${fmt.bytes(r.rate)}/s` : r.rate ? `${Math.round(r.rate)} frames/s` : "";
     const left = r.rate && r.total ? fmt.eta((r.total - (r.done ?? 0)) / r.rate) : "";
     return h("div", { class: "run" }, [
-      h("p", { class: "stage" }, stepNo ? `Step ${stepNo} of 3: ${r.stageLabel ?? "Starting"}` : `Getting ready: ${r.stageLabel ?? "Starting"}`),
+      h("p", { class: "stage" }, stepNo ? `Step ${stepNo} of ${steps}: ${r.stageLabel ?? "Starting"}` : `Getting ready: ${r.stageLabel ?? "Starting"}`),
       progressBar(frac, r.stageLabel ?? "Repair progress"),
       h("p", { class: "muted small" }, [amount, speed, left].filter(Boolean).join(" · ") || " "),
     ]);
@@ -879,6 +969,7 @@ function renderRun(item: Item): Child {
         `${o.videoFrames.toLocaleString()} frames · ${o.audioTracks} audio track${o.audioTracks === 1 ? "" : "s"} · ${fmt.bytes(o.bytesWritten)} · saved as ${fmt.baseName(o.output)}`,
       ),
       h("p", { class: "small" }, o.settings),
+      ...checkLines(o),
       o.rebuilt.length ? h("ul", { class: "small rebuilt" }, o.rebuilt.map((x) => h("li", {}, x))) : null,
       h("div", { class: "row" }, [
         h("button", { id: `reveal-${item.id}`, class: "primary", type: "button", onclick: () => void revealItemInDir(o.output).catch(openFailed) }, reveal),
@@ -894,6 +985,13 @@ function renderRun(item: Item): Child {
           o.withheldMetadata.length
             ? h("li", {}, `Left out from the reference clip (privacy): ${o.withheldMetadata.join("; ")}`)
             : null,
+          h("li", {}, `Camera: ${o.fingerprint.model ?? "unknown model"}, ${o.fingerprint.mode}`),
+          ...o.tracks.map((t) =>
+            h("li", {}, `Track: ${t.kind} (${t.codec}), ${t.seconds.toFixed(2)} s, ${t.state}${t.decodedFrames != null ? `, ${t.decodedFrames} frames decoded` : ""}${t.why ? `. ${t.why}` : ""}`),
+          ),
+          ...o.score.parts.map((p) => h("li", {}, `Score, ${p.name}: ${p.points} of ${p.max} (${p.note})`)),
+          ...o.score.gateFailures.map((g) => h("li", {}, `Check failed: ${g}`)),
+          o.decode.firstError ? h("li", {}, `First decode error: ${o.decode.firstError}`) : null,
           ...o.notes.map((n) => h("li", {}, n)),
         ]),
       ),
@@ -1059,6 +1157,8 @@ async function start() {
   });
   try {
     state.info = await api.appInfo();
+    state.settings = await api.getSettings();
+    if (state.settings.output.mode === "folder" && state.settings.output.folder) state.outDir = state.settings.output.folder;
     document.title = state.info.name;
     // DATFIX_DEV_THEME forces a theme for screenshots; otherwise the system setting applies.
     if (state.info.theme) document.documentElement.dataset.theme = state.info.theme;
@@ -1143,6 +1243,9 @@ async function devAutorun() {
           outcome: i.run.outcome,
           error: i.run.error?.kind,
           partialsNote: state.partialsNote,
+          output: i.output,
+          outputNotice: i.outputNotice,
+          checker: state.info.checker,
         })),
       ),
     );

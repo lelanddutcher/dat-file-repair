@@ -33,6 +33,9 @@
     "longDescription": "DATfix turns the .DAT file a Canon camera leaves on the card when a recording is cut off into a playable MP4. Free and open source. Not affiliated with Canon.",
     "copyright": "MIT License",
     "license": "MIT",
+    "resources": {
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

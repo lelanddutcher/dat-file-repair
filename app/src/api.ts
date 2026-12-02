@@ -7,11 +7,21 @@ export interface Capabilities {
   referenceFree: boolean;
 }
 
+/** The ffmpeg that checks repairs (engine `Checker`). */
+export interface Checker {
+  found: boolean;
+  /** "bundled" (ships with the app), "env" (DATFIX_FFMPEG) or "path". */
+  source: "bundled" | "env" | "path" | null;
+  path: string | null;
+  probeFound: boolean;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
   os: "macos" | "windows" | "linux" | string;
   capabilities: Capabilities;
+  checker: Checker;
   /** Forced theme for screenshots (DATFIX_DEV_THEME), else null. */
   theme: "light" | "dark" | null;
 }
@@ -28,6 +38,73 @@ export interface DatSummary {
   frameRate: string | null;
   videoFrames: number;
   cutOff: boolean;
+  fingerprint: Fingerprint;
+}
+
+/** Camera model and recording mode; files with the same `key` share one healthy clip. */
+export interface Fingerprint {
+  model: string | null;
+  mode: string;
+  key: string;
+}
+
+/** A stretch of the recording missing from the repaired file. */
+export interface LostSpan {
+  kind: "gap" | "truncation";
+  /** Seconds on the repaired file's timeline; a cut-off end starts at the file's end. */
+  from: number;
+  to: number;
+  frames: number;
+  estimated: boolean;
+  message: string;
+}
+
+/** One track of the repaired file. */
+export interface TrackResult {
+  kind: "video" | "audio" | "timecode" | "metadata";
+  codec: string;
+  state: "recovered" | "trimmed";
+  settings: "clip" | "builtin" | "rebuilt";
+  seconds: number;
+  samples: number;
+  decodedFrames: number | null;
+  why: string | null;
+}
+
+/** How the decode check of a repaired file went. */
+export interface DecodeView {
+  status: "clean" | "errors" | "failed" | "stopped" | "skipped";
+  errors: number;
+  summary: string;
+  firstError: string | null;
+}
+
+export interface ScorePart {
+  name: "duration" | "frames" | "decode" | "sync" | "keyframes";
+  points: number;
+  max: number;
+  note: string;
+}
+
+/** How complete a repair is, out of 1000. */
+export interface ScoreView {
+  total: number;
+  grade: "recovered" | "partial" | "failed";
+  label: string;
+  parts: ScorePart[];
+  gateFailures: string[];
+}
+
+/** Where a repaired file goes (engine `OutputPlan`). */
+export interface OutputPlan {
+  path: string;
+  fallback: "memoryCard" | "readOnly" | "fileTooLarge" | "noSpace" | null;
+  /** One plain line when the file goes to the fallback folder. */
+  notice: string | null;
+}
+
+export interface Settings {
+  output: { mode: "nextToOriginal" | "folder"; folder: string | null };
 }
 
 export type SettingsSource = "clip" | "clipVideoOnly" | "builtin";
@@ -78,6 +155,12 @@ export interface RepairOutcome {
   rotationDegrees: number | null;
   /** Reference-clip metadata left out of the file. */
   withheldMetadata: string[];
+  lost: LostSpan[];
+  tracks: TrackResult[];
+  fingerprint: Fingerprint;
+  frameSeconds: number;
+  decode: DecodeView;
+  score: ScoreView;
 }
 
 /** The "Advanced" options of one file. */
@@ -90,11 +173,12 @@ export interface RepairChoices {
 /** What a memory card said about a recording copied off it (engine `RecordingHint`). Opaque to the page. */
 export type RecordingHint = Record<string, unknown>;
 
-export type Stage = "indexing" | "checkingReference" | "analyzingVideo" | "writing";
+export type Stage = "indexing" | "checkingReference" | "analyzingVideo" | "writing" | "checking";
 
 export type Progress =
   | { type: "stage"; stage: Stage; label: string }
-  | { type: "step"; stage: Stage; done: number; total: number; unit: "bytes" | "frames" }
+  /** `fraction`: the whole file's progress 0..1 during a repair, else null. */
+  | { type: "step"; stage: Stage; done: number; total: number; unit: "bytes" | "frames" | "files"; fraction: number | null }
   | { type: "rejected"; path: string; reason: string }
   | { type: "note"; message: string };
 
@@ -211,6 +295,10 @@ const channel = (onProgress?: (p: Progress) => void) =>
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  thirdPartyNotices: () => invoke<string>("third_party_notices"),
+  getSettings: () => invoke<Settings>("get_settings"),
+  setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
+  planOutput: (dat: string, taken: string[]) => invoke<OutputPlan>("plan_output", { dat, taken }),
   sortPaths: (paths: string[]) => invoke<{ dats: string[]; clips: string[] }>("sort_paths", { paths }),
   inspectDat: (job: string, dat: string, onProgress?: (p: Progress) => void) =>
     invoke<DatSummary>("inspect_dat", { job, dat, progress: channel(onProgress) }),

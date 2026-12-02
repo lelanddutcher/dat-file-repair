@@ -7,6 +7,9 @@
 //! - `DATFIX_APP_BIG_DAT` (optional): a multi-GB `.DAT` with a healthy clip in its own folder,
 //!   used to test that cancel stops the write and leaves no temporary file.
 //!
+//! When an ffmpeg and ffprobe are found (`DATFIX_FFMPEG`/`DATFIX_FFPROBE`, then `PATH`), the
+//! repair test also checks the decode check, the frame count and the score.
+//!
 //! Run with `cargo test --release -p datfix-app -- --nocapture`.
 
 use std::path::PathBuf;
@@ -54,6 +57,7 @@ fn repairs_a_sample_through_the_app_layer() {
 
     let output = engine::suggest_output(&dat, Some(&out), &[]);
     let mut stages = Vec::new();
+    let mut fractions = Vec::new();
     let outcome = engine::repair(
         &dat,
         found.path.as_deref(),
@@ -62,19 +66,56 @@ fn repairs_a_sample_through_the_app_layer() {
         engine::RepairChoices::default(),
         None,
         Arc::default(),
-        &mut |p| {
-            if let Progress::Stage { stage, .. } = p {
-                stages.push(stage);
-            }
+        &mut |p| match p {
+            Progress::Stage { stage, .. } => stages.push(stage),
+            Progress::Step { fraction, .. } => fractions.push(fraction.unwrap()),
+            _ => {}
         },
     )
     .unwrap();
-    eprintln!("outcome: {outcome:?}");
+    eprintln!("outcome: {outcome:#?}");
     assert_eq!(outcome.video_frames, summary.video_frames);
     // The index read by `inspect` is reused: no second walk.
-    assert_eq!(stages.len(), 3, "stages reported: {stages:?}");
+    let checker = engine::checker();
+    let expected = if checker.found { 4 } else { 3 };
+    assert_eq!(stages.len(), expected, "stages reported: {stages:?}");
     assert!(!stages.contains(&engine::Stage::Indexing));
     assert!(output.exists());
+    // Whole-file progress only grows and ends at 1.
+    assert!(fractions.windows(2).all(|w| w[0] <= w[1]), "{fractions:?}");
+    assert!((fractions.last().unwrap() - 1.0).abs() < 1e-9);
+    // The camera fingerprint is the same before and after, apart from the resolution.
+    assert_eq!(outcome.fingerprint.key, summary.fingerprint.key);
+    assert!(
+        outcome
+            .fingerprint
+            .mode
+            .ends_with(&summary.fingerprint.mode),
+        "{:?} vs {:?}",
+        outcome.fingerprint,
+        summary.fingerprint
+    );
+    assert_eq!(
+        outcome.tracks.iter().filter(|t| t.kind == "video").count(),
+        1
+    );
+    // A cut-off file reports its lost end, starting where the output ends.
+    if summary.cut_off {
+        let end = outcome
+            .lost
+            .iter()
+            .find(|s| s.kind == "truncation")
+            .expect("lost end");
+        assert!((end.from - outcome.duration_seconds).abs() < 1e-6 && end.to > end.from);
+    }
+    if checker.found && checker.probe_found {
+        assert_eq!(outcome.decode.status, "clean", "{:?}", outcome.decode);
+        let video = outcome.tracks.iter().find(|t| t.kind == "video").unwrap();
+        assert_eq!(video.decoded_frames, Some(outcome.video_frames));
+        assert!(outcome.score.total >= 900, "{:?}", outcome.score);
+    } else {
+        assert_eq!(outcome.decode.status, "skipped");
+    }
 }
 
 #[test]

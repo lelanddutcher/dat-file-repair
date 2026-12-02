@@ -11,13 +11,14 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::engine::card::{
     self, CardDevice, CardProgress, CardScanView, CardSession, PreparedCard,
 };
+use crate::engine::output::{self, OutputPlan, Settings};
 use crate::engine::{
-    self, AppError, AppResult, Capabilities, DatIndex, DatSummary, PartialView, Progress,
+    self, AppError, AppResult, Capabilities, Checker, DatIndex, DatSummary, PartialView, Progress,
     ReferenceMatch, RepairChoices, RepairOutcome,
 };
 use datfix_core::repair::RecordingHint;
@@ -117,6 +118,8 @@ pub struct AppInfo {
     /// "macos", "windows" or "linux".
     os: &'static str,
     capabilities: Capabilities,
+    /// The ffmpeg that checks repairs. The page warns when it is missing.
+    checker: Checker,
     /// "light" or "dark" when `DATFIX_DEV_THEME` forces a theme (screenshots), else null.
     theme: Option<String>,
 }
@@ -129,10 +132,82 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         version: info.version.to_string(),
         os: std::env::consts::OS,
         capabilities: engine::capabilities(),
+        checker: engine::checker(),
         theme: std::env::var("DATFIX_DEV_THEME")
             .ok()
             .filter(|t| t == "light" || t == "dark"),
     }
+}
+
+/// Licenses of the programs that ship with the app (FFmpeg, dav1d), for the About section.
+#[tauri::command]
+pub fn third_party_notices() -> &'static str {
+    include_str!("../../../THIRD_PARTY_NOTICES.md")
+}
+
+/// The settings file, in the app's configuration folder.
+fn settings_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("settings.json"))
+}
+
+/// The folder a repaired file goes to when its original's folder cannot take it and Settings
+/// names no folder: `Movies/DATfix` (macOS) or `Videos/DATfix` (Windows) in the home folder.
+fn default_fallback(app: &AppHandle) -> PathBuf {
+    app.path()
+        .video_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("DATfix")
+}
+
+/// The saved settings, or the defaults.
+#[tauri::command]
+pub fn get_settings(app: AppHandle) -> Settings {
+    settings_file(&app)
+        .map(|f| Settings::load(&f))
+        .unwrap_or_default()
+}
+
+/// Saves the settings.
+#[tauri::command]
+pub fn set_settings(app: AppHandle, settings: Settings) -> AppResult<()> {
+    let file = settings_file(&app).ok_or_else(|| {
+        AppError::new(
+            "settings",
+            "Settings cannot be saved",
+            "The app's settings folder is not available.".into(),
+            "The settings apply until DATfix is closed.",
+        )
+    })?;
+    settings.save(&file).map_err(|e| {
+        AppError::new(
+            "settings",
+            "Settings cannot be saved",
+            format!("Cannot write {}: {e}", file.display()),
+            "The settings apply until DATfix is closed.",
+        )
+    })
+}
+
+/// Where the repaired copy of `dat` goes, by the output setting: next to the original (with a
+/// fallback folder and a notice when that folder cannot take it) or in the chosen folder.
+/// `taken` holds paths already promised to other files in the same batch.
+#[tauri::command]
+pub async fn plan_output(
+    app: AppHandle,
+    dat: PathBuf,
+    taken: Vec<PathBuf>,
+) -> AppResult<OutputPlan> {
+    let settings = get_settings(app.clone()).output;
+    let fallback = default_fallback(&app);
+    background(move || {
+        let size = std::fs::metadata(&dat).map(|m| m.len()).unwrap_or(0);
+        output::plan_output(&dat, size, &settings, &fallback, &taken)
+    })
+    .await
 }
 
 /// `.DAT` files and `.MP4` clips found in dropped or chosen paths.
