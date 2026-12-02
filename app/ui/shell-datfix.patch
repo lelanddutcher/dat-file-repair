@@ -1,0 +1,125 @@
+diff --git a/app/ui/shell/src/config.rs b/app/ui/shell/src/config.rs
+index deeffd5..d6b7890 100644
+--- a/app/ui/shell/src/config.rs
++++ b/app/ui/shell/src/config.rs
+@@ -19,6 +19,21 @@ pub struct AppConfig {
+     pub fallback_label: &'static str,
+     /// What "Show in Finder" is called on this computer.
+     pub reveal_label: &'static str,
++    /// A screen of the app's own beside the job (DATfix: memory-card recovery), or `None`.
++    pub extra: Option<ExtraScreen>,
++}
++
++/// An app's own screen. The shell shows a button for it on the drop card and in the title
++/// bar; the screen covers the job while [`crate::store::Store::extra`] is true.
++#[derive(Clone, Copy, Debug)]
++pub struct ExtraScreen {
++    /// The button's words ("Recover from a memory card").
++    pub button: &'static str,
++    /// The title bar's short words ("Card recovery").
++    pub short: &'static str,
++    /// Draws the screen. It reads the `Store` from the context; setting `store.extra` to false
++    /// closes it.
++    pub view: fn() -> leptos::prelude::AnyView,
+ }
+ 
+ impl AppConfig {
+@@ -33,6 +48,7 @@ impl AppConfig {
+             cameras: true,
+             fallback_label: "Movies/FootageFix",
+             reveal_label: reveal_label(),
++            extra: None,
+         }
+     }
+ }
+diff --git a/app/ui/shell/src/empty.rs b/app/ui/shell/src/empty.rs
+index 013db64..8df631b 100644
+--- a/app/ui/shell/src/empty.rs
++++ b/app/ui/shell/src/empty.rs
+@@ -14,6 +14,7 @@ struct Choose {
+ #[component]
+ pub fn Empty() -> impl IntoView {
+     let cfg = expect_context::<AppConfig>();
++    let store = expect_context::<crate::store::Store>();
+     // The faint strips behind the card: (left margin %, width %).
+     let ghosts = [
+         (10, 70),
+@@ -39,6 +40,9 @@ pub fn Empty() -> impl IntoView {
+                     <button class="btn pri lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: true })>"Choose folder"</button>
+                     <button class="btn lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: false })>"Choose files"</button>
+                 </div>
++                {cfg.extra.map(|x| view! {
++                    <button class="btn ghost xtra" on:click=move |_| store.extra.set(true)>{x.button}</button>
++                })}
+                 <div class="bad">
+                     <span>{icon(icons::SHIELD, "")}"Originals untouched"</span>
+                     <span>{icon(icons::LOCK, "")}"Nothing uploaded"</span>
+diff --git a/app/ui/shell/src/header.rs b/app/ui/shell/src/header.rs
+index 84b9b7e..91738cd 100644
+--- a/app/ui/shell/src/header.rs
++++ b/app/ui/shell/src/header.rs
+@@ -21,10 +21,18 @@ pub fn TitleBar(mac: bool) -> impl IntoView {
+     view! {
+         <div class="tb" class:mac=mac data-tauri-drag-region="">
+             <div class="brand" data-tauri-drag-region=""><img src=cfg.icon alt=""/>{cfg.name}</div>
+-            <Show when=move || store.phase() != Phase::Empty>
+-                <div class="ctx" data-tauri-drag-region="">{move || store.job.with(|j| j.title.clone())}</div>
++            <Show when=move || store.phase() != Phase::Empty || store.extra.get()>
++                <div class="ctx" data-tauri-drag-region="">{move || match cfg.extra.filter(|_| store.extra.get()) {
++                    Some(x) => x.short.to_string(),
++                    None => store.job.with(|j| j.title.clone()),
++                }}</div>
+             </Show>
+             <div class="sp" data-tauri-drag-region=""></div>
++            {cfg.extra.map(|x| view! {
++                <Show when=move || !store.extra.get() && store.phase() != Phase::Empty>
++                    <button class="btn sm" on:click=move |_| store.extra.set(true)>{x.short}</button>
++                </Show>
++            })}
+             <div class="theme">
+                 <button title="Light" class:on=move || store.theme.get() == Theme::Light
+                     on:click=move |_| set_theme(Theme::Light)>{icon(icons::SUN, "")}</button>
+diff --git a/app/ui/shell/src/lib.rs b/app/ui/shell/src/lib.rs
+index e49e8f8..ae09a52 100644
+--- a/app/ui/shell/src/lib.rs
++++ b/app/ui/shell/src/lib.rs
+@@ -193,6 +193,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
+     keyboard(store, layout);
+ 
+     let mac = config::is_mac();
++    let cfg = config;
+     // Rebuild the main view only when the job becomes empty, or holds one file, or more.
+     let empty = Memo::new(move |_| store.phase() == Phase::Empty);
+     let single =
+@@ -201,7 +202,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
+         <div class="app" class:dropzone-on=move || store.dragging.get()>
+             <header::TitleBar mac=mac/>
+             {move || {
+-                if empty.get() {
++                if let Some(x) = cfg.extra.filter(|_| store.extra.get()) {
++                    (x.view)()
++                } else if empty.get() {
+                     view! { <empty::Empty/> }.into_any()
+                 } else if single.get() {
+                     view! { <hero::Hero/> }.into_any()
+diff --git a/app/ui/shell/src/store.rs b/app/ui/shell/src/store.rs
+index 4256acf..808eba9 100644
+--- a/app/ui/shell/src/store.rs
++++ b/app/ui/shell/src/store.rs
+@@ -72,6 +72,8 @@ pub struct Store {
+     pub dragging: RwSignal<bool>,
+     pub settings_open: RwSignal<bool>,
+     pub notice_hidden: RwSignal<bool>,
++    /// The app's own screen ([`crate::config::ExtraScreen`]) is open.
++    pub extra: RwSignal<bool>,
+ 
+     /// The list's scroll offset and viewport height, in CSS pixels.
+     pub scroll_top: RwSignal<f64>,
+@@ -106,6 +108,7 @@ impl Store {
+             dragging: RwSignal::new(false),
+             settings_open: RwSignal::new(false),
+             notice_hidden: RwSignal::new(false),
++            extra: RwSignal::new(false),
+             scroll_top: RwSignal::new(0.0),
+             viewport: RwSignal::new(600.0),
+             wall: NodeRef::new(),

@@ -193,6 +193,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
     keyboard(store, layout);
 
     let mac = config::is_mac();
+    let cfg = config;
     // Rebuild the main view only when the job becomes empty, or holds one file, or more.
     let empty = Memo::new(move |_| store.phase() == Phase::Empty);
     let single =
@@ -201,7 +202,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
         <div class="app" class:dropzone-on=move || store.dragging.get()>
             <header::TitleBar mac=mac/>
             {move || {
-                if empty.get() {
+                if let Some(x) = cfg.extra.filter(|_| store.extra.get()) {
+                    (x.view)()
+                } else if empty.get() {
                     view! { <empty::Empty/> }.into_any()
                 } else if single.get() {
                     view! { <hero::Hero/> }.into_any()

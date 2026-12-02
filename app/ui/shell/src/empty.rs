@@ -14,6 +14,7 @@ struct Choose {
 #[component]
 pub fn Empty() -> impl IntoView {
     let cfg = expect_context::<AppConfig>();
+    let store = expect_context::<crate::store::Store>();
     // The faint strips behind the card: (left margin %, width %).
     let ghosts = [
         (10, 70),
@@ -39,6 +40,9 @@ pub fn Empty() -> impl IntoView {
                     <button class="btn pri lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: true })>"Choose folder"</button>
                     <button class="btn lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: false })>"Choose files"</button>
                 </div>
+                {cfg.extra.map(|x| view! {
+                    <button class="btn ghost xtra" on:click=move |_| store.extra.set(true)>{x.button}</button>
+                })}
                 <div class="bad">
                     <span>{icon(icons::SHIELD, "")}"Originals untouched"</span>
                     <span>{icon(icons::LOCK, "")}"Nothing uploaded"</span>

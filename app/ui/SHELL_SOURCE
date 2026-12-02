@@ -1,4 +1,4 @@
 # Written by scripts/sync-ui-shell.sh. Do not edit by hand.
 source: FootageFix 963fb23277dc401d6287443f6ea85b104c17cfdb
-patch: none
-hash: 78077e2a2b40e7bb036670a6d6792dc053c7941d00b0f8f558c869c582541711
+patch: e749d56e778e23bc545b66a4535a4a50deb6b51ecb61e8039a9e7239a072d197
+hash: 86bafae090ec1b1065a5c4929bad83cf8975918e9d1f6aa155db6e6f52f51185

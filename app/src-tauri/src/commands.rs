@@ -1,39 +1,32 @@
-//! The functions the web page can call (`invoke("name", { ... })` in TypeScript).
+//! The card-recovery commands the page calls, and the test hooks. The job's commands (the main
+//! screen) are in `job/commands.rs`.
 //!
-//! Each command is a thin wrapper: it moves slow work onto a background thread, keeps job
-//! bookkeeping (cancel flags, cached indexes) and forwards progress to the page through a
-//! Tauri `Channel`. The real work happens in `engine.rs`.
+//! Each command is a thin wrapper: it moves slow work onto a background thread, keeps a cancel
+//! flag per card job and forwards progress to the page through a Tauri `Channel`. The real work
+//! happens in `engine/card.rs`.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
-use crate::engine::card::{
-    self, CardDevice, CardProgress, CardScanView, CardSession, PreparedCard,
-};
-use crate::engine::output::{self, OutputPlan, Settings};
-use crate::engine::{
-    self, AppError, AppResult, Capabilities, Checker, DatIndex, DatSummary, PartialView, Progress,
-    ReferenceMatch, RepairChoices, RepairOutcome,
-};
-use datfix_core::repair::RecordingHint;
+use crate::engine::card::{self, CardDevice, CardProgress, CardScanView, CardSession};
+use crate::engine::{AppError, AppResult, output};
+use crate::job::JobHandle;
 
-/// Shared state, owned by Tauri and handed to every command.
+/// Shared state of the card screen, owned by Tauri and handed to every command.
 #[derive(Default)]
 pub struct AppState {
-    /// One cancel flag per running job, keyed by an id the page chooses.
+    /// One cancel flag per running card job, keyed by an id the page chooses.
     jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// Recovery indexes of `.DAT` files already read, so a reference check does not walk a
-    /// 40 GB file again.
-    indexes: Mutex<HashMap<PathBuf, Arc<DatIndex>>>,
-    /// Jobs still running. Closing the window waits for this to reach zero.
+    /// Card jobs still running. Closing the window waits for this to reach zero.
     running: Arc<AtomicUsize>,
-    /// The last card scan, kept for "Repair all" and "Save".
+    /// The last card scan, kept for "Rescue".
     card: Mutex<Option<Arc<CardSession>>>,
 }
 
@@ -50,29 +43,16 @@ impl AppState {
         (flag, guard)
     }
 
-    /// Asks every running job to stop.
+    /// Asks every running card job to stop.
     pub fn cancel_all(&self) {
         for flag in self.jobs.lock().unwrap().values() {
             flag.store(true, Ordering::SeqCst);
         }
     }
 
-    /// Number of jobs still running.
+    /// Number of card jobs still running.
     pub fn running(&self) -> usize {
         self.running.load(Ordering::SeqCst)
-    }
-
-    fn cached_index(&self, dat: &Path) -> Option<Arc<DatIndex>> {
-        self.indexes.lock().unwrap().get(dat).cloned()
-    }
-
-    fn cache_index(&self, dat: &Path, index: Arc<DatIndex>) {
-        let mut map = self.indexes.lock().unwrap();
-        // Keep memory bounded on large batches.
-        if map.len() >= 32 {
-            map.clear();
-        }
-        map.insert(dat.to_path_buf(), index);
     }
 }
 
@@ -108,270 +88,7 @@ async fn background<T: Send + 'static>(
         })
 }
 
-/// Basic facts the page needs at start-up.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppInfo {
-    /// Product name from `tauri.conf.json` (`productName`). Rename the app there.
-    name: String,
-    version: String,
-    /// "macos", "windows" or "linux".
-    os: &'static str,
-    capabilities: Capabilities,
-    /// The ffmpeg that checks repairs. The page warns when it is missing.
-    checker: Checker,
-    /// "light" or "dark" when `DATFIX_DEV_THEME` forces a theme (screenshots), else null.
-    theme: Option<String>,
-}
-
-#[tauri::command]
-pub fn app_info(app: AppHandle) -> AppInfo {
-    let info = app.package_info();
-    AppInfo {
-        name: info.name.clone(),
-        version: info.version.to_string(),
-        os: std::env::consts::OS,
-        capabilities: engine::capabilities(),
-        checker: engine::checker(),
-        theme: std::env::var("DATFIX_DEV_THEME")
-            .ok()
-            .filter(|t| t == "light" || t == "dark"),
-    }
-}
-
-/// Licenses of the programs that ship with the app (FFmpeg, dav1d), for the About section.
-#[tauri::command]
-pub fn third_party_notices() -> &'static str {
-    include_str!("../../../THIRD_PARTY_NOTICES.md")
-}
-
-/// The settings file, in the app's configuration folder.
-fn settings_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_config_dir()
-        .ok()
-        .map(|d| d.join("settings.json"))
-}
-
-/// The folder a repaired file goes to when its original's folder cannot take it and Settings
-/// names no folder: `Movies/DATfix` (macOS) or `Videos/DATfix` (Windows) in the home folder.
-fn default_fallback(app: &AppHandle) -> PathBuf {
-    app.path()
-        .video_dir()
-        .or_else(|_| app.path().home_dir())
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("DATfix")
-}
-
-/// The saved settings, or the defaults.
-#[tauri::command]
-pub fn get_settings(app: AppHandle) -> Settings {
-    settings_file(&app)
-        .map(|f| Settings::load(&f))
-        .unwrap_or_default()
-}
-
-/// Saves the settings.
-#[tauri::command]
-pub fn set_settings(app: AppHandle, settings: Settings) -> AppResult<()> {
-    let file = settings_file(&app).ok_or_else(|| {
-        AppError::new(
-            "settings",
-            "Settings cannot be saved",
-            "The app's settings folder is not available.".into(),
-            "The settings apply until DATfix is closed.",
-        )
-    })?;
-    settings.save(&file).map_err(|e| {
-        AppError::new(
-            "settings",
-            "Settings cannot be saved",
-            format!("Cannot write {}: {e}", file.display()),
-            "The settings apply until DATfix is closed.",
-        )
-    })
-}
-
-/// Where the repaired copy of `dat` goes, by the output setting: next to the original (with a
-/// fallback folder and a notice when that folder cannot take it) or in the chosen folder.
-/// `taken` holds paths already promised to other files in the same batch.
-#[tauri::command]
-pub async fn plan_output(
-    app: AppHandle,
-    dat: PathBuf,
-    taken: Vec<PathBuf>,
-) -> AppResult<OutputPlan> {
-    let settings = get_settings(app.clone()).output;
-    let fallback = default_fallback(&app);
-    background(move || {
-        let size = std::fs::metadata(&dat).map(|m| m.len()).unwrap_or(0);
-        output::plan_output(&dat, size, &settings, &fallback, &taken)
-    })
-    .await
-}
-
-/// `.DAT` files and `.MP4` clips found in dropped or chosen paths.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Dropped {
-    dats: Vec<PathBuf>,
-    clips: Vec<PathBuf>,
-}
-
-#[tauri::command]
-pub async fn sort_paths(paths: Vec<PathBuf>) -> AppResult<Dropped> {
-    background(move || {
-        let (dats, clips) = engine::expand_dropped(&paths);
-        Ok(Dropped { dats, clips })
-    })
-    .await
-}
-
-/// Reads a `.DAT`'s recovery index and returns a summary.
-#[tauri::command]
-pub async fn inspect_dat(
-    state: State<'_, AppState>,
-    job: String,
-    dat: PathBuf,
-    progress: Channel<Progress>,
-) -> AppResult<DatSummary> {
-    let (cancel, _guard) = state.start_job(&job);
-    let path = dat.clone();
-    let (summary, index) = background(move || {
-        engine::inspect(&path, cancel, &mut |p| {
-            let _ = progress.send(p);
-        })
-    })
-    .await?;
-    state.cache_index(&dat, index);
-    Ok(summary)
-}
-
-/// Returns the cached index, or reads it now.
-async fn index_for(state: &AppState, dat: &Path, job: &str) -> AppResult<Arc<DatIndex>> {
-    if let Some(i) = state.cached_index(dat) {
-        return Ok(i);
-    }
-    let (cancel, _guard) = state.start_job(job);
-    let path = dat.to_path_buf();
-    let (_, index) = background(move || engine::inspect(&path, cancel, &mut |_| {})).await?;
-    state.cache_index(dat, index.clone());
-    Ok(index)
-}
-
-/// Checks one clip against a `.DAT`.
-#[tauri::command]
-pub async fn check_reference(
-    state: State<'_, AppState>,
-    job: String,
-    dat: PathBuf,
-    clip: PathBuf,
-) -> AppResult<ReferenceMatch> {
-    let index = index_for(&state, &dat, &job).await?;
-    background(move || engine::check_reference_file(&dat, &index, &clip)).await
-}
-
-/// Picks DATfix's built-in settings for a `.DAT`.
-#[tauri::command]
-pub async fn check_builtin(
-    state: State<'_, AppState>,
-    job: String,
-    dat: PathBuf,
-) -> AppResult<ReferenceMatch> {
-    let index = index_for(&state, &dat, &job).await?;
-    background(move || engine::check_builtin(&dat, &index)).await
-}
-
-/// Searches for a matching clip, then falls back to the built-in settings. With `dir`,
-/// searches that folder and its subfolders; without it, searches the `.DAT`'s own folder, or
-/// the whole card when the `.DAT` is on one.
-#[tauri::command]
-pub async fn find_reference(
-    state: State<'_, AppState>,
-    job: String,
-    dat: PathBuf,
-    dir: Option<PathBuf>,
-    progress: Channel<Progress>,
-) -> AppResult<ReferenceMatch> {
-    let index = index_for(&state, &dat, &job).await?;
-    let (cancel, _guard) = state.start_job(&job);
-    background(move || {
-        let (dirs, recursive) = match dir {
-            Some(d) => (vec![d], true),
-            None => engine::auto_search_dirs(&dat),
-        };
-        engine::find_reference(&dat, &index, &dirs, recursive, &cancel, &mut |p| {
-            let _ = progress.send(p);
-        })
-    })
-    .await
-}
-
-/// A free output path for a `.DAT` (never an existing file).
-#[tauri::command]
-pub fn suggest_output(dat: PathBuf, dir: Option<PathBuf>, taken: Vec<PathBuf>) -> PathBuf {
-    engine::suggest_output(&dat, dir.as_deref(), &taken)
-}
-
-/// Repairs one `.DAT`. `reference` is a clip, or null for the built-in settings. `choices`
-/// holds the "Advanced" options; `hint` is what a memory card said about a recording copied
-/// off it (from `card_prepare_repair`). Progress streams through `progress`; the result is the
-/// return value.
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn repair_dat(
-    state: State<'_, AppState>,
-    job: String,
-    dat: PathBuf,
-    reference: Option<PathBuf>,
-    output: PathBuf,
-    choices: Option<RepairChoices>,
-    hint: Option<RecordingHint>,
-    progress: Channel<Progress>,
-) -> AppResult<RepairOutcome> {
-    // The index read when the file was added; the engine checks it still fits the file.
-    let index = state.cached_index(&dat);
-    let (cancel, _guard) = state.start_job(&job);
-    // Test hook: DATFIX_DEV_SLOW_MS pauses after each progress step, so the progress screen of
-    // a small test file can be seen and captured. Unset in normal use.
-    let slow = std::env::var("DATFIX_DEV_SLOW_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .map(std::time::Duration::from_millis);
-    background(move || {
-        engine::repair(
-            &dat,
-            reference.as_deref(),
-            &output,
-            index,
-            choices.unwrap_or_default(),
-            hint,
-            cancel,
-            &mut |p| {
-                let step = matches!(p, Progress::Step { .. });
-                let _ = progress.send(p);
-                if let Some(d) = slow.filter(|_| step) {
-                    std::thread::sleep(d);
-                }
-            },
-        )
-    })
-    .await
-}
-
-/// Lists temporary files left by killed repairs in the given folders.
-#[tauri::command]
-pub async fn find_partials(dirs: Vec<PathBuf>) -> AppResult<Vec<PartialView>> {
-    background(move || Ok(engine::find_partials(&dirs))).await
-}
-
-/// Deletes temporary files found by `find_partials`. Returns the bytes freed.
-#[tauri::command]
-pub async fn remove_partials(paths: Vec<PathBuf>) -> AppResult<u64> {
-    background(move || engine::remove_partials(&paths)).await
-}
-
-/// Asks a running job to stop. Unknown ids are ignored (the job already finished).
+/// Asks a running card job to stop. Unknown ids are ignored (the job already finished).
 #[tauri::command]
 pub fn cancel_job(state: State<'_, AppState>, job: String) {
     if let Some(flag) = state.jobs.lock().unwrap().get(&job) {
@@ -389,6 +106,42 @@ pub async fn list_cards() -> AppResult<Vec<CardDevice>> {
     background(|| Ok(card::list_cards())).await
 }
 
+/// Opens "Choose a card image" and returns the choice.
+#[tauri::command]
+pub async fn card_choose_image(app: AppHandle) -> Result<Option<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose a memory card image")
+            .add_filter("Card image", &["img", "dmg", "dd", "bin", "raw", "iso"])
+            .blocking_pick_file()
+            .and_then(|p| p.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Opens "Choose a folder" with a title and returns the choice.
+#[tauri::command]
+pub async fn card_choose_folder(app: AppHandle, title: String) -> Result<Option<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title(title)
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// The folder rescued recordings go to unless the person picks one: `Movies/DATfix`
+/// (`Videos/DATfix` on Windows), never the card.
+#[tauri::command]
+pub fn card_default_folder(job: State<'_, JobHandle>) -> PathBuf {
+    job.fallback()
+}
+
 /// Makes a raw image of a whole card in `out_dir`. Returns the image file.
 #[tauri::command]
 pub async fn image_card(
@@ -398,6 +151,7 @@ pub async fn image_card(
     out_dir: PathBuf,
     progress: Channel<CardProgress>,
 ) -> AppResult<PathBuf> {
+    refuse_card_folder(&out_dir)?;
     let (cancel, _guard) = state.start_job(&job);
     background(move || {
         card::image_card(&device, &out_dir, cancel, &mut |p| {
@@ -407,7 +161,7 @@ pub async fn image_card(
     .await
 }
 
-/// Scans a card image or raw device for recordings. Keeps the findings for later calls.
+/// Scans a card image or raw device for recordings. Keeps the findings for "Rescue".
 #[tauri::command]
 pub async fn scan_card(
     state: State<'_, AppState>,
@@ -437,56 +191,111 @@ fn card_session(state: &AppState) -> AppResult<Arc<CardSession>> {
     })
 }
 
-/// Copies the chosen recordings (by card offset) and their reference clips into `out_dir`.
+/// Refuses a folder on a camera card: DATfix never writes to the card it rescues from. A
+/// failing card may lose more data, and the camera may reuse the space.
+fn refuse_card_folder(dir: &std::path::Path) -> AppResult<()> {
+    match output::card_root(dir) {
+        Some(root) => Err(AppError::new(
+            "output_on_card",
+            "Choose a folder that is not on a memory card",
+            format!(
+                "{} is on the memory card at {}. DATfix never writes to a camera card.",
+                dir.display(),
+                root.display()
+            ),
+            "Choose a folder on your computer's disk or another drive.",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// What a rescue did.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rescued {
+    /// Recordings copied off the card and added to the job.
+    pub added: usize,
+    /// The folder they were copied to.
+    pub folder: PathBuf,
+    /// One line for each recording that could not be copied.
+    pub failed: Vec<String>,
+}
+
+/// Copies the chosen recordings (by card position) and the card's healthy clips into
+/// `out_dir` (default: [`card_default_folder`]`/Rescued <card>`), then adds the copies to the
+/// job, which reads and repairs them like dropped files. The card is only read.
 #[tauri::command]
-pub async fn card_prepare_repair(
+pub async fn card_rescue(
     state: State<'_, AppState>,
+    jobs: State<'_, JobHandle>,
     job: String,
     offsets: Vec<u64>,
-    out_dir: PathBuf,
+    out_dir: Option<PathBuf>,
     progress: Channel<CardProgress>,
-) -> AppResult<PreparedCard> {
+) -> AppResult<Rescued> {
     let session = card_session(&state)?;
+    let out_dir = match out_dir {
+        Some(d) => d,
+        None => {
+            let stem = session
+                .image
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "card".into());
+            jobs.fallback().join(format!("Rescued {stem}"))
+        }
+    };
+    refuse_card_folder(&out_dir)?;
+    std::fs::create_dir_all(&out_dir).map_err(|e| {
+        AppError::new(
+            "output_folder",
+            "The folder cannot be made",
+            format!("Cannot make {}: {e}", out_dir.display()),
+            "Choose another folder.",
+        )
+    })?;
     let (cancel, _guard) = state.start_job(&job);
-    background(move || {
-        card::prepare_repair(&session, &offsets, &out_dir, cancel, &mut |p| {
+    let dir = out_dir.clone();
+    let prepared = background(move || {
+        card::prepare_repair(&session, &offsets, &dir, cancel, &mut |p| {
             let _ = progress.send(p);
         })
     })
-    .await
+    .await?;
+    let mut files = Vec::new();
+    let mut failed = Vec::new();
+    for r in prepared.recordings {
+        match (r.dat, r.error) {
+            (Some(dat), _) => files.push((dat, r.hint)),
+            (None, Some(e)) => failed.push(format!("{}: {}", e.title, e.message)),
+            (None, None) => {
+                failed.push(format!("The recording at byte {} was not copied", r.offset))
+            }
+        }
+    }
+    let added = jobs.add_rescued(files, prepared.clips_dir);
+    Ok(Rescued {
+        added,
+        folder: out_dir,
+        failed,
+    })
 }
 
-/// Saves one fragment or finished clip from the last scan into `out_dir`.
-#[tauri::command]
-pub async fn card_save(
-    state: State<'_, AppState>,
-    job: String,
-    kind: String,
-    offset: u64,
-    out_dir: PathBuf,
-    progress: Channel<CardProgress>,
-) -> AppResult<PathBuf> {
-    let session = card_session(&state)?;
-    let (cancel, _guard) = state.start_job(&job);
-    background(move || {
-        card::save_item(&session, &kind, offset, &out_dir, cancel, &mut |p| {
-            let _ = progress.send(p);
-        })
-    })
-    .await
-}
+// ---------------------------------------------------------------------------------------------
+// Test hooks
+// ---------------------------------------------------------------------------------------------
 
 /// Test hook: when the environment variable `DATFIX_DEV_AUTORUN` holds JSON such as
-/// `{"dats": ["/x/A.DAT"], "reference": "/refs", "outDir": "/out", "cancelAfterMs": 3000}`,
-/// the page adds those files and presses Repair by itself. Used to drive the real UI from a
-/// script, because the app's web view cannot be clicked by test tools. Unset in normal use.
+/// `{"job": {"roots": ["/x/Shoot"], "start": true}}` or `{"card": {"image": "/x/card.img"}}`,
+/// the page drives itself (docs/dev/rust-learnings.md). Returns the parsed JSON, or null.
 #[tauri::command]
 pub fn dev_autorun() -> Option<serde_json::Value> {
     let raw = std::env::var("DATFIX_DEV_AUTORUN").ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-/// Test hook: the page prints its final state here so a script can check it.
+/// Test hook: prints one line from the page to stdout as `DATFIX_DEV_REPORT <line>`, so a
+/// script can follow a scripted run.
 #[tauri::command]
 pub fn dev_report(line: String) {
     if std::env::var_os("DATFIX_DEV_AUTORUN").is_some() {

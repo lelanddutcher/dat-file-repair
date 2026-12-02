@@ -2,8 +2,12 @@
 # Copies the shared Leptos interface shell from a FootageFix checkout into DATfix, then applies
 # DATfix's own changes to it. See docs/dev/ui-shell.md.
 #
-# Usage: scripts/sync-ui-shell.sh <footagefix-checkout>   copy, patch, record the source
-#        scripts/sync-ui-shell.sh --check                 check that the copy was not edited
+# Usage: scripts/sync-ui-shell.sh <footagefix-checkout> [<commit>]
+#            Copy, patch and record the source. With <commit> (for example `main` or a SHA), the
+#            files come from that commit through `git archive`, so the checkout's working tree
+#            and uncommitted changes are not used (and nothing in it is changed).
+#        scripts/sync-ui-shell.sh --check
+#            Check that the copy was not edited since the last sync.
 #
 # What it copies (FootageFix path -> DATfix path):
 #
@@ -62,16 +66,23 @@ case "${1:-}" in
   "" | -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
 esac
 SRC="$(cd "$1" && pwd)"
-[ -f "$SRC/app/ui/shell/Cargo.toml" ] || die "$SRC has no app/ui/shell; give the FootageFix checkout"
-[ -f "$SRC/app/protocol/Cargo.toml" ] || die "$SRC has no app/protocol"
 command -v rsync >/dev/null || die "rsync is not installed"
 command -v git >/dev/null || die "git is not installed"
-
-src_commit="$(git -C "$SRC" rev-parse HEAD 2>/dev/null || echo unknown)"
-if [ -n "$(git -C "$SRC" status --porcelain -- app/ui/shell app/protocol app/ui/styles app/ui/assets 2>/dev/null)" ]; then
-  echo "note: the FootageFix checkout has uncommitted changes in the shell; they are copied too"
-  src_commit="$src_commit+dirty"
+if [ -n "${2:-}" ]; then
+  src_commit="$(git -C "$SRC" rev-parse --verify -q "$2^{commit}")" || die "$2 is not a commit in $SRC"
+  TMP="$(mktemp -d -t datfix-shell)"
+  trap 'rm -rf "$TMP"' EXIT
+  git -C "$SRC" archive "$src_commit" app/ui/shell app/ui/styles app/ui/assets app/protocol | tar -x -C "$TMP"
+  SRC="$TMP"
+else
+  src_commit="$(git -C "$SRC" rev-parse --verify -q HEAD || echo unknown)"
+  if [ -n "$(git -C "$SRC" status --porcelain -- app/ui/shell app/protocol app/ui/styles app/ui/assets 2>/dev/null)" ]; then
+    echo "note: the FootageFix checkout has uncommitted changes in the shell; they are copied too"
+    src_commit="$src_commit+dirty"
+  fi
 fi
+[ -f "$SRC/app/ui/shell/Cargo.toml" ] || die "$SRC has no app/ui/shell; give the FootageFix checkout"
+[ -f "$SRC/app/protocol/Cargo.toml" ] || die "$SRC has no app/protocol"
 
 copy_dir() { mkdir -p "$ROOT/$2"; rsync -a --delete --exclude target/ --exclude .DS_Store "$SRC/$1/" "$ROOT/$2/"; }
 copy_dir app/ui/shell app/ui/shell

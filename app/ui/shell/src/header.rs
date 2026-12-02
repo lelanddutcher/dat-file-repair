@@ -21,10 +21,18 @@ pub fn TitleBar(mac: bool) -> impl IntoView {
     view! {
         <div class="tb" class:mac=mac data-tauri-drag-region="">
             <div class="brand" data-tauri-drag-region=""><img src=cfg.icon alt=""/>{cfg.name}</div>
-            <Show when=move || store.phase() != Phase::Empty>
-                <div class="ctx" data-tauri-drag-region="">{move || store.job.with(|j| j.title.clone())}</div>
+            <Show when=move || store.phase() != Phase::Empty || store.extra.get()>
+                <div class="ctx" data-tauri-drag-region="">{move || match cfg.extra.filter(|_| store.extra.get()) {
+                    Some(x) => x.short.to_string(),
+                    None => store.job.with(|j| j.title.clone()),
+                }}</div>
             </Show>
             <div class="sp" data-tauri-drag-region=""></div>
+            {cfg.extra.map(|x| view! {
+                <Show when=move || !store.extra.get() && store.phase() != Phase::Empty>
+                    <button class="btn sm" on:click=move |_| store.extra.set(true)>{x.short}</button>
+                </Show>
+            })}
             <div class="theme">
                 <button title="Light" class:on=move || store.theme.get() == Theme::Light
                     on:click=move |_| set_theme(Theme::Light)>{icon(icons::SUN, "")}</button>

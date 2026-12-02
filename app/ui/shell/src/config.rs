@@ -19,6 +19,21 @@ pub struct AppConfig {
     pub fallback_label: &'static str,
     /// What "Show in Finder" is called on this computer.
     pub reveal_label: &'static str,
+    /// A screen of the app's own beside the job (DATfix: memory-card recovery), or `None`.
+    pub extra: Option<ExtraScreen>,
+}
+
+/// An app's own screen. The shell shows a button for it on the drop card and in the title
+/// bar; the screen covers the job while [`crate::store::Store::extra`] is true.
+#[derive(Clone, Copy, Debug)]
+pub struct ExtraScreen {
+    /// The button's words ("Recover from a memory card").
+    pub button: &'static str,
+    /// The title bar's short words ("Card recovery").
+    pub short: &'static str,
+    /// Draws the screen. It reads the `Store` from the context; setting `store.extra` to false
+    /// closes it.
+    pub view: fn() -> leptos::prelude::AnyView,
 }
 
 impl AppConfig {
@@ -33,6 +48,7 @@ impl AppConfig {
             cameras: true,
             fallback_label: "Movies/FootageFix",
             reveal_label: reveal_label(),
+            extra: None,
         }
     }
 }

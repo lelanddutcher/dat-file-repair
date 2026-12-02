@@ -1,0 +1,49 @@
+/* DATfix's own styles: the extra-screen buttons the shell patch adds, and the card-recovery
+   screen (src/card.rs). The shared design system is shell/styles/design.css (copied from
+   FootageFix by scripts/sync-ui-shell.sh; do not edit it here). */
+
+/* The shell's extension buttons. */
+.btn.sm{height:24px;padding:0 9px;font-size:11.5px}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--tx2)}
+.btn.ghost:hover{color:var(--tx);background:var(--ac-soft)}
+.dz .xtra{margin-top:10px;align-self:center}
+.btn:disabled{opacity:.45;cursor:default}
+
+/* The card screen. */
+.cmain{display:grid;place-items:center;overflow:auto}
+.cpick{width:min(640px,92%);display:flex;flex-direction:column;gap:14px;padding:28px 0}
+.cpick h1{font:600 22px var(--font);letter-spacing:-.02em}
+.cpick .tg2{color:var(--tx2);font-size:13px;line-height:1.5}
+.cpick .btns{display:flex;gap:8px;flex-wrap:wrap}
+.cmuted{color:var(--tx3);font-size:12.5px}
+.cdevs{display:flex;flex-direction:column;gap:8px}
+.cdev{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:9px;background:var(--panel);box-shadow:0 0 0 1px var(--line)}
+.cdev>svg{width:22px;height:22px;color:var(--tx2)}
+.cdn{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.cdn b{font:600 13px var(--font)}
+.cdn span{font:400 11.5px var(--mono);color:var(--tx3)}
+.cdn small{font-size:11.5px;color:var(--tx2);line-height:1.4}
+.chdr{padding-bottom:0}
+.cardcap{font:400 11px var(--font);color:var(--tx3);margin-top:2px}
+.cchips{margin-top:10px;padding-bottom:12px}
+.chip .cdot{width:9px;height:9px;border-radius:2px;background:var(--oc)}
+.chip.all .cdot{background:var(--tx3)}
+.cerr,.cnote{display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px 12px;border-radius:8px;font-size:12.5px;line-height:1.4}
+.cerr{background:color-mix(in srgb,var(--c-failed) 12%,var(--panel));color:var(--tx)}
+.cerr svg{color:var(--c-failed)}
+.cerr div{flex:1}
+.cnote{background:color-mix(in srgb,var(--c-full) 12%,var(--panel))}
+.cnote svg{color:var(--c-full)}
+.cnotes{margin-top:8px;font-size:11.5px;color:var(--tx2);line-height:1.4}
+.cwall{padding-top:8px}
+.crow{cursor:pointer;margin-bottom:2px}
+.crow:hover,.crow.hl{background:color-mix(in srgb,var(--tx) 5%,transparent)}
+.crow .cb{margin-top:1px}
+.cstrip{grid-area:strip;position:relative;height:22px;border-radius:4px;background:var(--well-deep);overflow:hidden;display:flex;align-items:center;gap:8px}
+.cstrip i{position:absolute;left:0;top:0;bottom:0;background:color-mix(in srgb,var(--oc) 34%,var(--well));border-right:2px solid var(--oc)}
+.cstrip em{position:relative;margin-left:8px;font:500 10.5px var(--font);font-style:normal;color:var(--tx);display:flex;align-items:center;gap:4px}
+.cstrip em svg{width:12px;height:12px}
+.crow .mt .tg{color:var(--oc)}
+.crow .pos{font:400 10.5px var(--mono);color:var(--tx3)}
+.cempty{padding:40px;text-align:center;color:var(--tx3)}
+.cwait{display:flex;align-items:center;gap:10px;color:var(--tx2);font-size:13px}

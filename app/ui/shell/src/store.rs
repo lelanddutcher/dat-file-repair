@@ -72,6 +72,8 @@ pub struct Store {
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
     pub notice_hidden: RwSignal<bool>,
+    /// The app's own screen ([`crate::config::ExtraScreen`]) is open.
+    pub extra: RwSignal<bool>,
 
     /// The list's scroll offset and viewport height, in CSS pixels.
     pub scroll_top: RwSignal<f64>,
@@ -106,6 +108,7 @@ impl Store {
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
             notice_hidden: RwSignal::new(false),
+            extra: RwSignal::new(false),
             scroll_top: RwSignal::new(0.0),
             viewport: RwSignal::new(600.0),
             wall: NodeRef::new(),
