@@ -108,8 +108,8 @@ pub struct RepairOptions {
 /// optional.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RecordingHint {
-    /// The recording's original file name (`LAD12345.DAT`,
-    /// `A_0002D054H241221_134042C0_LAD04.DAT`). A Canon name with a date is the best source of
+    /// The recording's original file name (`MVI_2345.DAT`,
+    /// `A_0002D054H230615_101500C0_CAM01.DAT`). A Canon name with a date is the best source of
     /// the recording time.
     pub name: Option<String>,
     /// When the camera created the file, which is when the recording started. Camera local
@@ -128,7 +128,7 @@ pub struct RecordingHint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DateSource {
-    /// A Canon file name with date and time (`…H241221_134042…`).
+    /// A Canon file name with date and time (`…H230615_101500…`).
     FileName,
     /// The card's directory entry (creation time) of a carved recording.
     CardEntry,
@@ -540,7 +540,7 @@ pub fn playable_mp4<R: ReadAt + ?Sized>(src: &R) -> Option<String> {
 
 /// Largest gap between the timecode's time of day and the file time (after removing a
 /// whole time zone) for the timecode to count as the camera clock. A preset or "rec run"
-/// timecode lands anywhere; LAD18029 (preset) is 359 s off the nearest quarter hour.
+/// timecode lands anywhere; MVI_8029 (preset) is 359 s off the nearest quarter hour.
 const TIMECODE_TOLERANCE: i64 = 180;
 
 /// Time-zone offsets that are not a multiple of 30 minutes (Nepal, Eucla, Chatham).
@@ -569,7 +569,7 @@ fn zone_text(offset: i64) -> String {
 
 /// Picks the recording start time, best source first:
 ///
-/// 1. **Canon file name** (`…H241221_134042…`): date and second, camera local time. The zone
+/// 1. **Canon file name** (`…H230615_101500…`): date and second, camera local time. The zone
 ///    comes from the card entry when it stores one, else from the file time when that agrees
 ///    within 10 minutes; else the local time is written as UTC.
 /// 2. **Card directory entry** of a carved recording: creation time, 2-second steps, local
@@ -1549,7 +1549,7 @@ mod tests {
 
     #[test]
     fn timecode_gives_the_time_and_the_file_time_the_date() {
-        // LAD10430: timecode 11:28:01.5 local, file written 2022-03-20 15:29:02 UTC, 9.6 s long.
+        // MVI_0430: timecode 11:28:01.5 local, file written 2022-03-20 15:29:02 UTC, 9.6 s long.
         let lay = layout(Some(41_281.5));
         let (t, src, text) = creation_time(&lay, None, None, Some(1_647_790_142), 9.643);
         assert_eq!(src, DateSource::Timecode);
@@ -1560,7 +1560,7 @@ mod tests {
 
     #[test]
     fn preset_timecode_falls_back_to_the_file_time() {
-        // LAD18029: the timecode is 6 h 51 min off the file time, no real zone.
+        // MVI_8029: the timecode is 6 h 51 min off the file time, no real zone.
         let lay = layout(Some(3.0 * 3600.0 + 52.0 * 60.0 + 43.0));
         let mtime = 1_641_675_704;
         let (t, src, text) = creation_time(&lay, None, None, Some(mtime), 1.1);
@@ -1586,15 +1586,15 @@ mod tests {
     #[test]
     fn name_wins_and_card_zone_beats_inference() {
         let lay = layout(Some(1.0));
-        let name = Some(1_734_788_442);
+        let name = Some(1_686_824_100);
         let hint = RecordingHint {
             utc_offset: Some(3600),
             ..Default::default()
         };
         let (t, src, _) = creation_time(&lay, name, Some(&hint), Some(1), 1.0);
-        assert_eq!((t, src), (Some(1_734_788_442 - 3600), DateSource::FileName));
-        let (t, _, text) = creation_time(&lay, name, None, Some(1_734_806_444), 1.1);
-        assert_eq!(t, Some(1_734_788_442 + 5 * 3600));
+        assert_eq!((t, src), (Some(1_686_824_100 - 3600), DateSource::FileName));
+        let (t, _, text) = creation_time(&lay, name, None, Some(1_686_842_102), 1.1);
+        assert_eq!(t, Some(1_686_824_100 + 5 * 3600));
         assert!(text.contains("UTC-05:00"));
     }
 
