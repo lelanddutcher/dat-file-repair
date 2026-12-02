@@ -29,7 +29,7 @@ This guide covers:
 
 Where to find the `.DAT`: in the folder where the camera saves its clips, usually under `DCIM`
 (for example `DCIM/100CANON/`), or under `XFVC` for XF-HEVC S recordings. The name looks like the
-camera's normal clips, for example `LAD12345.DAT` or `A_0012C345H250101_120000AB.DAT`.
+camera's normal clips, for example `MVI_1234.DAT` or `A_0012C345H250101_120000AB.DAT`.
 
 ## Repair with the app
 
@@ -139,7 +139,7 @@ Add `--json` to any command for newline-delimited JSON events.
 ### See what is in a `.DAT`
 
 ```sh
-datfix inspect LAD12345.DAT
+datfix inspect MVI_1234.DAT
 ```
 
 It lists the streams, the sample counts, an estimate of the duration and whether the file is cut
@@ -148,10 +148,10 @@ off.
 ### Repair
 
 ```sh
-datfix repair LAD12345.DAT
+datfix repair MVI_1234.DAT
 ```
 
-This writes `LAD12345_repaired.MP4` in the current folder. Without a reference option, DATfix
+This writes `MVI_1234_repaired.MP4` in the current folder. Without a reference option, DATfix
 first tries the clips in the `.DAT`'s own folder, then its built-in settings.
 
 | Option | What it does |
@@ -168,7 +168,7 @@ first tries the clips in the `.DAT`'s own folder, then its built-in settings.
 Examples:
 
 ```sh
-datfix repair LAD12345.DAT --reference LAD12344.MP4 -o ~/Movies/ceremony.MP4
+datfix repair MVI_1234.DAT --reference MVI_1233.MP4 -o ~/Movies/ceremony.MP4
 datfix repair A_0012C345.DAT --reference-dir /Volumes/EOS_DIGITAL
 ```
 
@@ -273,7 +273,7 @@ datfix scan card.img -o recovered             # save each recording as a .DAT
 datfix scan card.img -o recovered --repair    # also repair each one to an MP4
 ```
 
-Saved recordings keep their name from the card (`LAD12345.DAT`) when it is known. Otherwise, or
+Saved recordings keep their name from the card (`MVI_1234.DAT`) when it is known. Otherwise, or
 when two recordings would get the same name, they are named `recovered_<offset>.DAT`.
 
 `--repair` uses finished clips from the same card as references, then the built-in settings.
@@ -302,7 +302,7 @@ has. The inspector's result (and the command line's `recorded:` line) say which 
 
 | Details says | Where the time comes from |
 |---|---|
-| Recording time from the file name | A Canon file name that holds the date and time, such as `A_0002D054H241221_134042C0.DAT` (21 December 2024, 13:40:42). |
+| Recording time from the file name | A Canon file name that holds the date and time, such as `A_0012C345H250101_120000AB.DAT` (1 January 2025, 12:00:00). |
 | Recording time from the memory card's list of files | Card recovery only: the time the camera created the file, from the card's file list. |
 | Recording time from the camera's timecode, with the date from the file's date | The timecode gives the time of day; the `.DAT`'s own file date gives the day. |
 | Recording time estimated from the file's date | The time the `.DAT` was last saved, minus the recording's length. |
