@@ -19,7 +19,10 @@
 //! The update check is the app's only network request.
 //!
 //! Test hooks: `DATFIX_DEV_APPCAST=<url>` reads another appcast (a local test server), and
-//! `DATFIX_DEV_UPDATE_CHECK=1` runs "Check for Updates…" a few seconds after start.
+//! `DATFIX_DEV_UPDATE_CHECK=1` runs "Check for Updates…" a few seconds after start. On Windows,
+//! `DATFIX_DEV_UPDATE_CHECK=install` checks, downloads and installs without asking (WinSparkle's
+//! `win_sparkle_check_update_with_ui_and_install`), for scripted tests on a machine with no one
+//! at the keyboard.
 
 use std::path::{Path, PathBuf};
 
@@ -67,7 +70,10 @@ impl UpdaterSettings {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
+        )?;
         std::fs::rename(tmp, path)
     }
 }
@@ -129,11 +135,19 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         }
     });
 
-    if std::env::var("DATFIX_DEV_UPDATE_CHECK").as_deref() == Ok("1") {
+    let dev_check = std::env::var("DATFIX_DEV_UPDATE_CHECK").unwrap_or_default();
+    if dev_check == "1" || dev_check == "install" {
         let app = app.clone();
+        let install = dev_check == "install";
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(3));
-            let _ = app.run_on_main_thread(platform::check_now);
+            let _ = app.run_on_main_thread(move || {
+                if install {
+                    platform::check_and_install();
+                } else {
+                    platform::check_now();
+                }
+            });
         });
     }
     Ok(())
@@ -293,6 +307,11 @@ mod platform {
         }
     }
 
+    /// No silent install on macOS: the same as "Check for Updates…".
+    pub fn check_and_install() {
+        check_now();
+    }
+
     pub fn set_automatic(on: bool) {
         if let Some(u) = updater() {
             // SAFETY: documented SPUUpdater property; main thread.
@@ -323,6 +342,7 @@ mod platform {
 
     struct Api {
         check_with_ui: FnVoid,
+        check_and_install: FnVoid,
         set_automatic: FnInt,
     }
     static API: OnceLock<Api> = OnceLock::new();
@@ -389,6 +409,7 @@ mod platform {
         let set_shutdown = sym!("win_sparkle_set_shutdown_request_callback", FnCbVoid);
         let init = sym!("win_sparkle_init", FnVoid);
         let check_with_ui = sym!("win_sparkle_check_update_with_ui", FnVoid);
+        let check_and_install = sym!("win_sparkle_check_update_with_ui_and_install", FnVoid);
 
         let _ = APP.set(app.clone());
         let url = CString::new(feed.unwrap_or(super::APPCAST_URL)).unwrap_or_default();
@@ -415,6 +436,7 @@ mod platform {
         }
         let _ = API.set(Api {
             check_with_ui,
+            check_and_install,
             set_automatic,
         });
         true
@@ -424,6 +446,13 @@ mod platform {
         if let Some(api) = API.get() {
             // SAFETY: WinSparkle is initialised; the call shows its own window.
             unsafe { (api.check_with_ui)() }
+        }
+    }
+
+    pub fn check_and_install() {
+        if let Some(api) = API.get() {
+            // SAFETY: WinSparkle is initialised; it shows progress and runs the installer.
+            unsafe { (api.check_and_install)() }
         }
     }
 
@@ -443,6 +472,7 @@ mod platform {
         false
     }
     pub fn check_now() {}
+    pub fn check_and_install() {}
     pub fn set_automatic(_: bool) {}
 }
 
