@@ -1580,7 +1580,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<Diagnosis, AppError>) -> File
         ""
     };
     detail.headline = format!(
-        "Interrupted recording from {}",
+        "Interrupted recording from {}.",
         if s.camera_known {
             s.camera.as_str()
         } else {

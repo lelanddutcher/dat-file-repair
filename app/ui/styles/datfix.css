@@ -4,8 +4,8 @@
 
 /* The shell's extension buttons. */
 .btn.sm{height:24px;padding:0 9px;font-size:11.5px}
-.btn.ghost{background:transparent;box-shadow:none;color:var(--tx2)}
-.btn.ghost:hover{color:var(--tx);background:var(--ac-soft)}
+.btn.plain{background:transparent;box-shadow:none;color:var(--tx2)}
+.btn.plain:hover{color:var(--tx);background:var(--ac-soft)}
 .dz .xtra{margin-top:10px;align-self:center}
 .btn:disabled{opacity:.45;cursor:default}
 
@@ -38,7 +38,9 @@
 .cwall{padding-top:8px}
 .crow{cursor:pointer;margin-bottom:2px}
 .crow:hover,.crow.hl{background:color-mix(in srgb,var(--tx) 5%,transparent)}
-.crow .cb{margin-top:1px}
+.crow .cb{margin-top:1px;color:#fff}
+/* Card-map marks are positions: one width each, centred on the recording's start. */
+.cardmap .f{width:6px;margin-left:-3px}
 .cstrip{grid-area:strip;position:relative;height:22px;border-radius:4px;background:var(--well-deep);overflow:hidden;display:flex;align-items:center;gap:8px}
 .cstrip i{position:absolute;left:0;top:0;bottom:0;background:color-mix(in srgb,var(--oc) 34%,var(--well));border-right:2px solid var(--oc)}
 .cstrip em{position:relative;margin-left:8px;font:500 10.5px var(--font);font-style:normal;color:var(--tx);display:flex;align-items:center;gap:4px}

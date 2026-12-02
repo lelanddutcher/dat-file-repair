@@ -33,109 +33,103 @@ camera's normal clips, for example `LAD12345.DAT` or `A_0012C345H250101_120000AB
 
 ## Repair with the app
 
-### 1. Add the file
+The app works on a **job**: every `.DAT` you drop in at one time, repaired together. It shows the
+job in two views of the same files:
 
-Open DATfix. Drop the `.DAT` file into the window, or click the drop zone and choose it.
+- **Strips** (the default): each recording is a bar as long as the recording. After the repair, a
+  hatched part on a bar is a **lost span**: time that could not be brought back.
+- **List**: a table you can sort by name, folder, camera, size, length or status.
 
-![The DATfix window with an empty drop zone and a "Recover from a memory card" button](img/01-drop-zone.png)
+Both views share the filter box, the status chips and the selection. Click a recording to open
+the **inspector** on the right: what DATfix found, the settings it uses, the result, and a log.
+When you drop a single `.DAT`, the app shows one large panel for it instead.
 
-If the `.DAT` is 0 bytes, missing or deleted, click **Recover from a memory card…** instead. See
+### 1. Add the files
+
+Open DATfix. Drop `.DAT` files or whole folders into the window, or click **Choose folder** or
+**Choose files**. DATfix searches dropped folders all the way down, so you can drop a copy of a
+whole card or a folder of shoots.
+
+![The DATfix window with the drop card and a "Recover from a memory card" button](img/01-drop-zone.png)
+
+If the `.DAT` is 0 bytes, missing or deleted, click **Recover from a memory card** instead. See
 [Recover a 0-byte or missing `.DAT`](#recover-a-0-byte-or-missing-dat).
 
-You can add several `.DAT` files at once. To repair everything on a card, click
-**Choose the card folder** under the drop zone. DATfix finds every `.DAT` on it.
+DATfix reads each file, which takes a few seconds per file. Each recording then shows one
+status:
 
-DATfix reads the file. For a large file this takes up to a minute. It then shows:
+- **Ready**: DATfix found the decoder settings and can repair it.
+- **Needs clip**: DATfix's built-in settings do not match this recording, and no healthy clip
+  next to it matches either. Add a healthy clip (step 2).
+- **Unsupported**: the file is not a Canon camera `.DAT`, or it holds no recording.
 
-- **Camera**: the model, or a family guess such as "Canon EOS camera with PCM audio".
-- **Contents**: video, sound, number of audio channels, timecode.
-- **About … of video can be recovered**: the length DATfix found.
-- **Cut off at the end**: "Yes" means the camera stopped in the middle of a group. DATfix leaves
-  out that unfinished last moment, which is under one second.
+The header shows how many recordings, folders and cameras the job has. The left column lists the
+folders. Recordings are grouped by camera; **Folder** and **Flat** change the grouping.
 
-![The file summary after DATfix read a .DAT: camera, contents, size, cut off at the end](img/02-file-summary.png)
-
-### Advanced options
-
-Each file has an **Advanced** section under its summary. Most people never need it.
-
-- **Rotate**: turns the picture when it plays. Use it for a clip filmed with the camera on its
-  side. Choose **90° clockwise**, **180°** or **90° counter-clockwise (270°)**. **None** keeps the
-  orientation of the reference clip (upright with the built-in settings). Only a display flag is
-  written; the video itself is not changed, so an editor can still undo it.
-- **Keep the reference clip's camera metadata**: off by default. A healthy clip used for the video
-  settings also holds its own thumbnail, camera and lens serial numbers, owner, dates and location.
-  These describe that other recording, so DATfix leaves them out. Turn this on only if you need
-  them in the repaired file.
-
-![The Advanced section with Rotate set to 90° clockwise](img/06-advanced.png)
+![A job of ten .DAT files from three cards, ready to repair](img/02-ready.png)
 
 ### 2. Video settings
 
-DATfix needs the camera's decoder settings to rebuild the video. By default it finds them for you.
-It looks for a matching healthy clip in the `.DAT`'s folder (or the whole card, if the `.DAT` is on
-a card). If no clip matches, it uses its built-in settings for your camera mode.
+DATfix needs the camera's decoder settings to rebuild the video. It finds them by itself:
 
-The step shows which source it chose, for example
-"Using DATfix's built-in settings for your camera. No clip needed." or
-"Using the clip you chose: LAD12344.MP4."
+1. a healthy clip from the same camera next to the `.DAT` (or anywhere on the card, when the
+   `.DAT` is on a camera card), when one fits every track;
+2. otherwise DATfix's built-in settings for your camera and mode.
 
-![The Video settings step: "Using built-in settings for Canon EOS R5 Mark II, 4K 119.88p"](img/03-video-settings.png)
+The inspector says which one it chose, for example "Using built-in settings for Canon EOS R5
+Mark II, 4K 59.94p".
 
-To choose yourself:
+When a recording **Needs clip**, its camera group shows a clip slot. Click it and choose one
+healthy `.MP4` from the same camera, recorded with the same resolution, frame rate and sound
+settings. A clip shot just before or after is best. DATfix reads the group's recordings again with
+that clip. A clip you choose always wins over the built-in settings.
 
-- **Choose a clip…**: pick one healthy `.MP4` from the same camera, recorded with the same
-  resolution, frame rate and sound settings. A clip shot just before or after is best.
-- **Search a folder…**: DATfix checks every clip in that folder and its subfolders, and lists
-  why each one does or does not fit.
-- **Try without a reference** or **Use built-in settings instead**: use the built-in settings
-  only.
-- **Choose automatically**: go back to the default.
+### 3. Repair
 
-A clip you choose always wins over the built-in settings. If only its video fits, DATfix uses its
-video settings and rebuilds the audio and timecode tracks. It tells you when it does this.
-
-### 3. Save and repair
-
-By default the repaired video goes next to the `.DAT`, named `<name>_repaired.mp4`. DATfix never
-replaces an existing file; it names the next one `<name>_repaired-2.mp4`, then `-3` and so on. To
-pick another place, choose a folder or a file name in step 3. DATfix remembers the folder you
-choose.
+By default each repaired video goes next to its `.DAT`, named `<name>_repaired.mp4`. DATfix never
+replaces an existing file; it names the next one `<name>_repaired-2.mp4`, then `-3` and so on.
+Click **Save to** in the footer to put them all in one folder instead, and to choose how many
+repairs run at once (1 to 4).
 
 DATfix saves in your `Movies/DATfix` folder (`Videos/DATfix` on Windows), or in the folder you
-chose, when the `.DAT`'s own folder cannot take the file. A one-line note under the file says why:
+chose, when a `.DAT`'s own folder cannot take the file. A one-line note says why:
 
 - the `.DAT` is on the camera's memory card (DATfix never writes to the card it is rescuing);
 - the folder is read-only;
 - the drive is FAT32 and the video is 4 GB or larger;
 - the drive does not have enough free space.
 
-Press **Repair**. The progress bar shows the steps: checking the settings, reading the video
-frames, writing the repaired video, and checking that it plays. You can stop at any time. A stopped repair leaves no partial
-file behind.
+Click **Repair**. Each recording shows its own progress, and the footer shows the whole job's.
+**Pause** lets the repairs in work finish and starts no new one. **Stop** stops them all; a
+stopped repair leaves no partial file behind. Repairs run at low priority, so the computer stays
+usable.
 
-![A repair in progress: step 2 of 3, reading the video frames](img/04-progress.png)
+![Repairs in progress: some recovered, two repairing, the rest waiting](img/03-repairing.png)
 
-When it finishes, DATfix shows "Your video is repaired." and the recovered length. It then checks
-the new file with its own copy of FFmpeg: it decodes the video, counts the frames, and gives a
-score out of 1000. A cut-off end or a damaged part is listed with its time. Click
-**Show in Finder** (macOS) or **Show in Explorer** (Windows) to find the file.
+After each repair DATfix checks the new file with its own copy of FFmpeg: it decodes the video,
+counts the frames, and gives a score out of 1000 (in the inspector). Each recording ends with one
+status:
 
-Open **Details** under the result to see:
+- **Recovered**: everything the `.DAT` holds is in the new file. "ends early" means the camera
+  stopped before it finished the last half second; that moment was never saved.
+- **Partly**: part of the recording was damaged or could not be read. The hatched span on the
+  strip shows where; the picture holds still and the sound is silent over it.
+- **Failed**: the repaired file did not pass the checks. Try a healthy clip from the same camera.
 
-- the recording time written into the file, and where it came from (see
-  [The recording date](#the-recording-date));
-- the rotation, when you chose one;
-- what DATfix left out from the reference clip for privacy;
-- technical notes, for example how much of an unfinished last moment was dropped.
+![The finished job in the Strips view](img/04-done.png)
 
-![The finished screen with Details open](img/05-done.png)
+![The same job in the List view](img/05-done-list.png)
 
-### Leftover files from a stopped repair
+Click **Show in Finder** (macOS) or **Show in Explorer** (Windows) to find the files.
+**Report CSV** saves one line per recording. **New job** clears the list; the files stay where
+they are.
 
-If DATfix or your computer stopped during a repair, a hidden unfinished file may be left in the save
-folder. DATfix finds these and offers to delete them ("Found 1 unfinished file …"). They cannot be
-played. Deleting them is safe.
+If DATfix or your computer stops in the middle of a job, DATfix opens the same job the next time,
+paused. The recordings that were repairing start again when you click **Resume**; their unfinished
+files are deleted first.
+
+Rotation and keeping the reference clip's camera metadata are not in the app yet. Use the
+command line for them (`--rotate`, `--keep-reference-metadata`).
 
 ## Repair with the command line
 
@@ -207,29 +201,35 @@ your video.
 
 ### 2. Search the card with the app
 
-Click **Recover from a memory card…** on the first screen. If you added a 0-byte `.DAT`, DATfix
-shows "This .DAT file is empty" with a **Scan the memory card for this recording…** button; it
-opens the same screens and tells you which file it is looking for.
+Click **Recover from a memory card** on the first screen, or **Card recovery** in the title bar.
+DATfix lists the memory cards your computer sees.
 
-![The "This .DAT file is empty" message with the Scan the memory card button](img/07-empty-dat.png)
+- **Scan the card**: DATfix reads the whole card and searches it.
+- **Image, then scan…**: when reading the whole card needs an administrator password (on a Mac,
+  usually), DATfix first copies the card into one image file in a folder you choose (not on the
+  card), then searches the copy.
+- **Choose a card image…**: a raw image you already made (`.img`, `.dmg`, `.dd`).
 
-Choose how to read the card:
-
-- **Choose a card image** (recommended): a raw image you already made (`.img`, `.dmg`, `.dd`).
-- **Make an image of the card**: DATfix copies the whole card into one file on your computer,
-  then searches the copy. Nothing is written to the card. On a Mac this asks for your password,
-  because only administrators may read a whole card.
-- **Scan the card directly (advanced)**: faster, but the card is read again for every scan.
+Nothing is ever written to the card.
 
 ![The Recover from a memory card screen](img/08-card-choose.png)
 
-DATfix lists each recording it finds: the name it had on the card (when the card's file list
-still knows it), a badge such as **Deleted** or **0-byte file on the card**, the camera, the length
-and whether it is in one piece. Choose where to save, then press **Repair all**. DATfix copies
-each recording off the card into that folder, repairs it with the normal flow, and uses finished
-clips from the same card for the video settings when they fit.
+DATfix then shows what it found:
 
-![Scan results: a 0-byte recording and a deleted recording, ready to repair](img/09-card-results.png)
+- the **card map**: a bar that stands for the whole card, from its first byte to its last. Each
+  mark shows **where** a recording sits on the card, not how big it is. Point at a mark or a row
+  to see which is which;
+- one row for each recording: the name it had on the card (when the card's file list still knows
+  it), its folder, the camera, its length, a badge (**Deleted**, **0-byte** or **On card**) and
+  its position on the card ("at 6.4 GB").
+
+Every recording starts checked. Uncheck the ones you do not want. **Save to** in the footer picks
+the folder for the rescued recordings; the default is a new folder in `Movies/DATfix`. A folder
+on a camera card is refused. Click **Rescue N recordings**. DATfix copies each recording off the
+card, together with finished clips from the same card for the video settings, and adds the copies
+to the job. Then repair them as in [Repair with the app](#repair-with-the-app).
+
+![Scan results: the card map and three recordings, one deleted and one 0-byte](img/09-card-results.png)
 
 A recording keeps its original name, also when its card entry has 0 bytes: DATfix matches the
 entry by the start time in its name (or its creation time) against the recording's timecode. The
@@ -298,7 +298,7 @@ may still help. Open the `.DAT` or `.MP4` files it finds in DATfix.
 
 A repaired file carries the time the recording started, so editors and photo apps sort it
 correctly. A `.DAT` holds no date of its own, so DATfix takes it from the first of these that it
-has. The result's **Details** (and the command line's `recorded:` line) say which one:
+has. The inspector's result (and the command line's `recorded:` line) say which one:
 
 | Details says | Where the time comes from |
 |---|---|
@@ -313,22 +313,24 @@ copied with a tool that does not keep file dates also loses the day. Fix the dat
 
 ## Troubleshooting
 
-Each error in the app has a title, what happened, and **What to do**. **Copy details** copies the
-technical text for a bug report. The command line prints the same words.
+In the app, a recording's problem shows in its row (the status and one line) and in the
+inspector: the title, what happened, and what to do. The inspector's **Log** tab has a
+**Copy details** button that copies the technical text for a bug report. The command line prints
+the same words.
 
 ### This .DAT file is empty
 
 The `.DAT` holds no recording data. The camera created the file but never saved the video into it.
-Click **Scan the memory card for this recording…** and follow
+Its row shows **Unsupported**. Follow
 [Recover a 0-byte or missing `.DAT`](#recover-a-0-byte-or-missing-dat).
 
 ### DATfix can't read this recording yet
 
 The video settings fit, but the camera arranged the video inside the `.DAT` in a way DATfix does
 not understand yet. This is a gap in DATfix, not a problem with your clip, so another clip will not
-help. Keep the `.DAT` unchanged. Click **Report this recording…** (or open the
-[report form](https://github.com/lelanddutcher/dat-file-repair/issues/new?template=unreadable-recording.yml))
-and paste the text from **Copy details**.
+help. Keep the `.DAT` unchanged. Open the
+[report form](https://github.com/lelanddutcher/dat-file-repair/issues/new?template=unreadable-recording.yml)
+and paste the text from **Copy details** in the inspector's Log tab.
 
 ### This file can't be repaired
 
@@ -424,15 +426,14 @@ You stopped the repair. No partial file was left. Press **Repair** to start agai
 
 ### Something went wrong inside DATfix
 
-This is a bug. Click **Copy details** and paste the text into a
+This is a bug. Click **Copy details** in the inspector's Log tab and paste the text into a
 [bug report](https://github.com/lelanddutcher/dat-file-repair/issues/new/choose).
 
 ### The repaired file shows the wrong date
 
-See [The recording date](#the-recording-date) for where the date comes from. **Details** under the
+See [The recording date](#the-recording-date) for where the date comes from. The inspector's
 result says which source DATfix used. DATfix never copies the reference clip's dates, thumbnail,
-serial numbers or location unless you turn on **Keep the reference clip's camera metadata** (or
-pass `--keep-reference-metadata`).
+serial numbers or location unless you pass `--keep-reference-metadata` on the command line.
 
 ## Common questions
 

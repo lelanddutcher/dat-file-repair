@@ -77,10 +77,13 @@ scripts/check-local.sh --windows   # also cargo test on the Windows host
 
 On the Mac it runs, in order:
 
-1. `npm ci && npm run build` in `app/` (front-end typecheck and bundle).
-2. `cargo fmt --all --check`.
-3. `cargo clippy --workspace --all-targets -- -D warnings`.
-4. `cargo test --workspace`.
+1. `scripts/sync-ui-shell.sh --check`: the shared interface shell is unchanged since its last
+   sync (`docs/dev/ui-shell.md`).
+2. The interface crate (`app/ui`): `cargo fmt --check`, `cargo clippy` for
+   `wasm32-unknown-unknown`, `cargo test`, then `trunk build --release` into `app/dist`.
+3. `cargo fmt --all --check`.
+4. `cargo clippy --workspace --all-targets -- -D warnings`.
+5. `cargo test --workspace`.
 
 With `--windows`, it also copies a `git archive` of `HEAD` to the Windows host and runs
 `cargo test --workspace` there, at the same time as the Mac checks. Commit first: uncommitted
@@ -137,7 +140,10 @@ Logs, timings and the release notes go to `dist/<version>.logs/`.
    `ffprobe.exe` and `THIRD_PARTY_NOTICES.md`. It then builds the CLI and zips it. The Mac
    copies the three files back.
 4. **macOS, at the same time.** `npm ci`, then `CI=true npx tauri build --target
-   universal-apple-darwin --config src-tauri/tauri.ffmpeg.conf.json`. `CI=true` skips the
+   universal-apple-darwin --config src-tauri/tauri.ffmpeg.conf.json --config
+   src-tauri/tauri.prebuilt.conf.json`. The page (`app/dist`) was built once before, with Trunk,
+   and goes to the Windows host inside the source archive; `tauri.prebuilt.conf.json` skips the
+   build command, because WebAssembly is the same on every system. `CI=true` skips the
    Finder layout script of the `.dmg` step, which needs an automation permission; the `.dmg`
    is plain but valid. The bundle step is retried up to three times. Then the CLI for both Mac
    architectures.

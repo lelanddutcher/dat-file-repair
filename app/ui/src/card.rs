@@ -128,9 +128,12 @@ impl Show {
     fn matches(self, r: &Recording) -> bool {
         match self {
             Show::All => true,
-            Show::Deleted => r.badge.as_deref() == Some("deleted"),
+            Show::Deleted => {
+                r.badge.as_deref() == Some("deleted")
+                    || (r.badge.is_none() && r.card_path.is_none())
+            }
             Show::Zero => r.badge.as_deref() == Some("empty"),
-            Show::OnCard => r.badge.is_none(),
+            Show::OnCard => r.badge.is_none() && r.card_path.is_some(),
         }
     }
 }
@@ -205,6 +208,16 @@ fn job_id(what: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn home_becomes_tilde() {
+        assert_eq!(super::tilde("/Users/ann/Movies/DATfix"), "~/Movies/DATfix");
+        assert_eq!(super::tilde("C:\\Users\\ann\\Videos"), "~\\Videos");
+        assert_eq!(super::tilde("/Volumes/Disk/x"), "/Volumes/Disk/x");
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -448,11 +461,13 @@ fn cancel(st: CardState) {
 // Views
 // ---------------------------------------------------------------------------------------------
 
-/// The badge of a recording: (CSS class, colour variable, word).
+/// The badge of a recording: (CSS class, colour variable, word). A recording the card's file
+/// list does not know at all counts with the deleted ones.
 fn badge(r: &Recording) -> (&'static str, &'static str, &'static str) {
-    match r.badge.as_deref() {
-        Some("deleted") => ("deleted", "--c-deleted", "Deleted"),
-        Some("empty") => ("zero", "--c-zero", "0-byte"),
+    match (r.badge.as_deref(), &r.card_path) {
+        (Some("deleted"), _) => ("deleted", "--c-deleted", "Deleted"),
+        (Some("empty"), _) => ("zero", "--c-zero", "0-byte"),
+        (_, None) => ("deleted", "--c-deleted", "Not listed"),
         _ => ("oncard", "--c-oncard", "On card"),
     }
 }
@@ -463,13 +478,26 @@ fn name_of(r: &Recording) -> String {
         .unwrap_or_else(|| format!("Recording at {}", size_text(r.offset)))
 }
 
+/// A path with the home folder shown as `~` (`/Users/x/Movies` becomes `~/Movies`).
+fn tilde(p: &str) -> String {
+    for (sep, home) in [('/', "/Users/"), ('/', "/home/"), ('\\', "C:\\Users\\")] {
+        if let Some(rest) = p.strip_prefix(home)
+            && let Some(i) = rest.find(sep)
+        {
+            return format!("~{}", &rest[i..]);
+        }
+    }
+    p.to_string()
+}
+
 /// "at 6.4 GB": where on the card a recording starts.
 fn position(offset: u64) -> String {
     format!("at {}", size_text(offset))
 }
 
 /// The card map: the whole card from its first byte to its last, with a mark at each
-/// recording's position. `marks` are (offset, length, class, colour, id).
+/// recording's start. Marks have one width, so they read as positions, not sizes. `marks` are
+/// (offset, length, class, colour).
 fn card_map(
     st: CardState,
     total: u64,
@@ -491,11 +519,10 @@ fn card_map(
         .into_iter()
         .map(|(off, len, class, color)| {
             let left = off as f64 / total * 100.0;
-            let width = (len as f64 / total * 100.0).max(0.25);
             view! {
                 <i class=format!("f {class}") class:hl=move || st.hl.get() == Some(off)
-                    title=format!("Starts {} into the card", size_text(off))
-                    style=format!("left:{left:.4}%;width:{width:.4}%;--oc:var({color})")
+                    title=format!("Starts {} into the card ({} long)", size_text(off), size_text(len))
+                    style=format!("left:{left:.4}%;--oc:var({color})")
                     on:mouseenter=move |_| st.hl.set(Some(off))
                     on:mouseleave=move |_| st.hl.set(None)></i>
             }
@@ -587,7 +614,7 @@ fn choose_view(st: CardState, store: Store) -> AnyView {
                 <div class="btns">
                     <button class="btn lg" on:click=move |_| leptos::task::spawn_local(choose_image(st))>"Choose a card image…"</button>
                     <button class="btn lg" on:click=move |_| { st.cards_loaded.set(false); load_cards(st); }>{icon(icons::RETRY, "")}"Look again"</button>
-                    <button class="btn lg ghost" on:click=move |_| store.extra.set(false)>"Back to repairs"</button>
+                    <button class="btn lg plain" on:click=move |_| store.extra.set(false)>"Back to repairs"</button>
                 </div>
             </div>
         </div>
@@ -706,9 +733,11 @@ fn results_view(st: CardState, store: Store) -> AnyView {
     };
     let n_checked = move || st.checked.with(HashSet::len);
     let save_place = move || {
-        st.out_dir
-            .get()
-            .unwrap_or_else(|| format!("{}/Rescued …", st.default_dir.get()))
+        tilde(
+            &st.out_dir
+                .get()
+                .unwrap_or_else(|| format!("{}/Rescued …", st.default_dir.get())),
+        )
     };
     let frags = s.fragments.len();
     let notes = s.notes.clone();

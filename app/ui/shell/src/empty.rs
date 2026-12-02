@@ -41,7 +41,7 @@ pub fn Empty() -> impl IntoView {
                     <button class="btn lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: false })>"Choose files"</button>
                 </div>
                 {cfg.extra.map(|x| view! {
-                    <button class="btn ghost xtra" on:click=move |_| store.extra.set(true)>{x.button}</button>
+                    <button class="btn plain xtra" on:click=move |_| store.extra.set(true)>{x.button}</button>
                 })}
                 <div class="bad">
                     <span>{icon(icons::SHIELD, "")}"Originals untouched"</span>

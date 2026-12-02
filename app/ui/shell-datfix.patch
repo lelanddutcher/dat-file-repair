@@ -33,7 +33,7 @@ index deeffd5..d6b7890 100644
      }
  }
 diff --git a/app/ui/shell/src/empty.rs b/app/ui/shell/src/empty.rs
-index 013db64..8df631b 100644
+index 013db64..8f1dc63 100644
 --- a/app/ui/shell/src/empty.rs
 +++ b/app/ui/shell/src/empty.rs
 @@ -14,6 +14,7 @@ struct Choose {
@@ -49,7 +49,7 @@ index 013db64..8df631b 100644
                      <button class="btn lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: false })>"Choose files"</button>
                  </div>
 +                {cfg.extra.map(|x| view! {
-+                    <button class="btn ghost xtra" on:click=move |_| store.extra.set(true)>{x.button}</button>
++                    <button class="btn plain xtra" on:click=move |_| store.extra.set(true)>{x.button}</button>
 +                })}
                  <div class="bad">
                      <span>{icon(icons::SHIELD, "")}"Originals untouched"</span>

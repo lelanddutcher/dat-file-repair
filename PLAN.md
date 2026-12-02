@@ -14,6 +14,9 @@ Status (2026-11-27): **M0–M5 done. v0.1.0 is public.**
 - M4 prep for the new UI (2026-12-01): the app bundles LGPL ffmpeg/ffprobe, checks and scores each
   repair, reports lost spans, per-track results and a camera fingerprint, and saves next to the
   original with a safe fallback. Releases build on local machines (`docs/dev/releasing.md`).
+- New UI (2026-12-02): the window is now Rust (Leptos), the Strips + List design shared with
+  FootageFix (`docs/dev/ui-shell.md`): folders of `.DAT`s in one job, parallel repairs, pause,
+  crash resume, CSV/JSON reports, and a card-recovery screen with a card map.
 - Open (see `docs/backlog/next.md`): Windows code signing, Mac signing in CI, admin-password card
   imaging, Premiere test, card time-zone check on a real Canon card, camcorder (Vixia) `.DAT` reports.
 
