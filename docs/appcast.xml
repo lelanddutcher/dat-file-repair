@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>DATfix</title>
+    <link>https://github.com/lelanddutcher/dat-file-repair</link>
+    <description>Updates for DATfix, the free Canon .DAT repair app.</description>
+    <language>en</language>
+    <item>
+      <title>DATfix 0.2.0</title>
+      <pubDate>Wed, 02 Dec 2026 21:40:54 GMT</pubDate>
+      <sparkle:version>0.2.0</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/lelanddutcher/dat-file-repair/releases/tag/v0.2.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/lelanddutcher/dat-file-repair/releases/download/v0.2.0/DATfix_0.2.0_macos_universal.app.zip" sparkle:os="macos"
+        length="26098385" type="application/octet-stream"
+        sparkle:edSignature="UN83Hhsibz8vzrdr5PtvBCPjlp7OgII9pr+ONymOjBqfa2kZt1vLOm8kEx05lmqV+S0ZR/tcsKQngsyrK7XTCg=="/>
+    </item>
+    <item>
+      <title>DATfix 0.2.0</title>
+      <pubDate>Wed, 02 Dec 2026 21:40:54 GMT</pubDate>
+      <sparkle:version>0.2.0</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:releaseNotesLink>https://github.com/lelanddutcher/dat-file-repair/releases/tag/v0.2.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/lelanddutcher/dat-file-repair/releases/download/v0.2.0/DATfix_0.2.0_windows_x64-setup.exe" sparkle:os="windows-x64" sparkle:installerArguments="/P /R"
+        length="11439393" type="application/octet-stream"
+        sparkle:edSignature="6FvlD7bGJ5Cx2UQf5d3PMHK4zRAP6oRhb1yhp5Q+C8fyKxnhm5HsyocpuQNeQOlhyNEDw4HsQG/zEjbsnsOVDQ=="/>
+    </item>
+  </channel>
+</rss>
