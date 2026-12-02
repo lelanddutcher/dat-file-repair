@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged by Tauri into the app's Info.plist. Sparkle's settings (src/updater.rs). -->
+<plist version="1.0">
+<dict>
+	<key>SUFeedURL</key>
+	<string>https://lelanddutcher.github.io/dat-file-repair/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>eTX9dOQFAI2ZHQwxtINxJKAU4ZDFkJe2Zrsf1h3Mz4Q=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+</dict>
+</plist>

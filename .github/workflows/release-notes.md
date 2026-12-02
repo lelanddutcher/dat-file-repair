@@ -19,6 +19,13 @@ The Mac app is signed with an Apple Developer ID and notarized by Apple, so it o
 The Windows installers are not code-signed yet: SmartScreen may warn about an unknown publisher.
 Choose **More info**, then **Run anyway**.
 
+`DATfix_{{VERSION}}_macos_universal.app.zip` is the same Mac app, for the built-in updater. You do
+not need to download it.
+
+**Updates.** DATfix 0.2.0 and later check for updates once a day (turn it off with **Check for
+Updates Automatically**) and on **Check for Updates…**. If you have DATfix 0.1.0, which has no
+updater, download this version once by hand. The update check is the app's only network request.
+
 {{CAMERAS}}
 
 See the [README](https://github.com/lelanddutcher/dat-file-repair/blob/{{TAG}}/README.md#supported-cameras)

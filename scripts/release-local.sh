@@ -21,6 +21,7 @@
 #
 # Assets (in <out>/<version>/):
 #   DATfix_<v>_macos_universal.dmg               desktop app, Apple silicon + Intel
+#   DATfix_<v>_macos_universal.app.zip           the same app, for Sparkle updates
 #   DATfix_<v>_windows_x64-setup.exe             desktop app installer (NSIS)
 #   DATfix_<v>_windows_x64_en-US.msi             desktop app installer (MSI)
 #   datfix-cli-<v>-aarch64-apple-darwin.tar.gz   CLI + README.md + LICENSE
@@ -28,7 +29,14 @@
 #   datfix-cli-<v>-x86_64-pc-windows-msvc.zip
 #   ffmpeg-<f>.tar.xz, dav1d-<d>.tar.xz, build-ffmpeg.sh   source of the bundled LGPL ffmpeg
 #   SHA256SUMS.txt
-# Logs and the release notes go to <out>/<version>.logs/.
+# Logs, the release notes and appcast.xml go to <out>/<version>.logs/.
+#
+# Updates: the app embeds Sparkle (macOS) or WinSparkle (Windows), fetched by
+# scripts/fetch-updater.sh. After the build, Sparkle's sign_update signs the macOS .app.zip and
+# the Windows setup .exe with the EdDSA key in the login keychain (account "datfix"), and
+# scripts/appcast.py adds them to <out>/<version>.logs/appcast.xml. For a real version (not
+# --dev) it also adds them to docs/appcast.xml, which you commit after the release is published.
+# DATFIX_APPCAST_BASE replaces the download URL folder (a local test server).
 #
 # The ffmpeg sidecars are built by scripts/build-ffmpeg.sh on this Mac (the Windows ones are
 # cross-built with mingw-w64) and cached by the SHA-256 of the script's code in
@@ -97,6 +105,9 @@ if [ $DRAFT = 1 ]; then
   git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null ||
     die "tag v$VERSION is not on GitHub yet: git push origin v$VERSION"
 fi
+step "Update libraries (Sparkle, WinSparkle)"
+SPARKLE_BIN="$(scripts/fetch-updater.sh)"
+[ -x "$SPARKLE_BIN/sign_update" ] || die "Sparkle's sign_update is missing from $SPARKLE_BIN"
 if [ $WINDOWS = 1 ]; then
   win_ps "'windows host ok'" >/dev/null || die "cannot reach the Windows build host $(win_host) by ssh"
 fi
@@ -175,10 +186,10 @@ windows_build() {
   t0=$(date +%s)
   win_upload_source
   win_put "$CACHE/$WIN_TARGET/ffmpeg-$WIN_TARGET.exe" "$CACHE/$WIN_TARGET/ffprobe-$WIN_TARGET.exe" \
-    "$(win_host):$WIN_WORK/in/"
+    app/src-tauri/updater/WinSparkle.dll "$(win_host):$WIN_WORK/in/"
   echo "upload: $(( $(date +%s) - t0 ))s"
   t0=$(date +%s)
-  win_run -Mode release -Sidecars "$WIN_WORK\\in" -Version "$VERSION"
+  win_run -Mode release -Sidecars "$WIN_WORK\\in" -Updater "$WIN_WORK\\in\\WinSparkle.dll" -Version "$VERSION"
   echo "remote build: $(( $(date +%s) - t0 ))s"
   t0=$(date +%s)
   local f
@@ -205,13 +216,14 @@ mac_app() {
   if [ $SIGN = 1 ]; then
     scripts/release-macos.sh "$LOGS/signed"
     cp "$(ls "$LOGS"/signed/DATfix_*_macos_universal.dmg | head -1)" "$OUT/DATfix_${VERSION}_macos_universal.dmg"
+    cp "$(ls "$LOGS"/signed/DATfix_*_macos_universal.app.zip | head -1)" "$OUT/DATfix_${VERSION}_macos_universal.app.zip"
     return
   fi
   # CI=true skips the Finder layout script in the .dmg step (it needs an automation
   # permission). The .dmg is plain but valid. bundle_dmg.sh fails now and then; retry.
   local attempt
   for attempt in 1 2 3; do
-    (cd app && CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json) && break
+    (cd app && CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.sparkle.conf.json --config src-tauri/tauri.prebuilt.conf.json) && break
     [ $attempt -lt 3 ] || die "tauri build failed 3 times"
     echo "tauri build failed (attempt $attempt of 3); retrying"
     hdiutil info | awk '/^\/dev\/disk/ && /Apple_HFS/ {print $1}' | xargs -n1 hdiutil detach -force 2>/dev/null || true
@@ -221,6 +233,8 @@ mac_app() {
   local dmgs=("target/$MAC_TARGET"/release/bundle/dmg/DATfix_*_universal.dmg)
   [ ${#dmgs[@]} = 1 ] && [ -f "${dmgs[0]}" ] || die "expected one .dmg, found: ${dmgs[*]}"
   cp "${dmgs[0]}" "$OUT/DATfix_${VERSION}_macos_universal.dmg"
+  ditto -c -k --sequesterRsrc --keepParent "target/$MAC_TARGET/release/bundle/macos/DATfix.app" \
+    "$OUT/DATfix_${VERSION}_macos_universal.app.zip"
 }
 
 mac_cli() {
@@ -258,6 +272,9 @@ check_dmg() {
     done
     is_universal "$app/MacOS/datfix-app" || { echo "the app binary is not universal"; exit 1; }
     test -f "$app/Resources/THIRD_PARTY_NOTICES.md" || { echo "THIRD_PARTY_NOTICES.md is missing from the .dmg"; exit 1; }
+    test -x "$app/Frameworks/Sparkle.framework/Versions/B/Sparkle" || { echo "Sparkle.framework is missing from the .dmg"; exit 1; }
+    plutil -extract SUPublicEDKey raw "$app/Info.plist" >/dev/null || { echo "SUPublicEDKey is missing from Info.plist"; exit 1; }
+    echo "  dmg: Frameworks/Sparkle.framework present; Info.plist has SUPublicEDKey"
     if "$app/MacOS/ffmpeg" -hide_banner -buildconf | grep -E -- '--enable-(gpl|nonfree)'; then exit 1; fi
     echo "  dmg: Resources/THIRD_PARTY_NOTICES.md present; app binary universal"
   ) || rc=$?  # every check above exits explicitly; `||` keeps the detach below running
@@ -289,7 +306,7 @@ if [ -n "$WIN_PID" ]; then
   fi
   # The installer contents were checked on the Windows host (7-Zip listing of the setup .exe,
   # administrative unpack of the .msi). Show that part of the log.
-  sed -n '/Check that the installers/,/Build the command-line tool/p' "$LOGS/windows.log" | grep -E 'ffmpeg|ffprobe|NOTICES' | sed 's/^/  /' || true
+  sed -n '/Check that the installers/,/Build the command-line tool/p' "$LOGS/windows.log" | grep -E 'ffmpeg|ffprobe|NOTICES|WinSparkle' | sed 's/^/  /' || true
   unzip -Z1 "$OUT/datfix-cli-${VERSION}-$WIN_TARGET.zip" | sort | tr '\n' ' ' | grep -q '^LICENSE README.md datfix.exe $' ||
     die "the Windows CLI zip has the wrong contents"
   echo "  Windows CLI zip: datfix.exe README.md LICENSE"
@@ -318,6 +335,7 @@ PY
 
 step "Check names and write SHA256SUMS.txt"
 expected=("DATfix_${VERSION}_macos_universal.dmg"
+  "DATfix_${VERSION}_macos_universal.app.zip"
   "datfix-cli-${VERSION}-aarch64-apple-darwin.tar.gz"
   "datfix-cli-${VERSION}-x86_64-apple-darwin.tar.gz")
 [ $WINDOWS = 0 ] || expected+=("DATfix_${VERSION}_windows_x64-setup.exe"
@@ -337,7 +355,36 @@ expected=("DATfix_${VERSION}_macos_universal.dmg"
   fi
 )
 
-# ---- 8. Optional: draft GitHub Release ------------------------------------------------------
+# ---- 8. Update feed: sign the update archives, write the appcast entry ----------------------
+if [ $WINDOWS = 1 ]; then
+  step "Sign the update archives and write the appcast entry"
+  MAC_ZIP="$OUT/DATfix_${VERSION}_macos_universal.app.zip"
+  WIN_SETUP="$OUT/DATfix_${VERSION}_windows_x64-setup.exe"
+  # sign_update reads the private key from the login keychain; it never leaves it.
+  MAC_SIG="$("$SPARKLE_BIN/sign_update" --account datfix "$MAC_ZIP")" || die "sign_update failed for $MAC_ZIP"
+  WIN_SIG="$("$SPARKLE_BIN/sign_update" --account datfix "$WIN_SETUP")" || die "sign_update failed for $WIN_SETUP"
+  # The key in the keychain must be the one whose public half the app carries, and each
+  # signature must verify with it.
+  PUB="$(plutil -extract SUPublicEDKey raw app/src-tauri/Info.plist)"
+  [ "$("$SPARKLE_BIN/generate_keys" --account datfix -p)" = "$PUB" ] ||
+    die "the keychain key (account datfix) does not match SUPublicEDKey in app/src-tauri/Info.plist"
+  for pair in "$MAC_ZIP|$MAC_SIG" "$WIN_SETUP|$WIN_SIG"; do
+    f="${pair%%|*}"; s="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"${pair#*|}")"
+    "$SPARKLE_BIN/sign_update" --account datfix --verify "$f" "$s" >/dev/null ||
+      die "the signature of $(basename "$f") does not verify"
+    echo "  $(basename "$f"): signed, verified"
+  done
+  MIN_MACOS="$(jq -r '.bundle.macOS.minimumSystemVersion' app/src-tauri/tauri.conf.json)"
+  if [ -f docs/appcast.xml ]; then cp docs/appcast.xml "$LOGS/appcast.xml"; fi
+  python3 -I scripts/appcast.py "$LOGS/appcast.xml" "$VERSION" "$MIN_MACOS" \
+    "$MAC_ZIP" "$MAC_SIG" "$WIN_SETUP" "$WIN_SIG" | sed 's/^/  /'
+  if [ $DEV = 0 ] && [ -z "${DATFIX_APPCAST_BASE:-}" ]; then
+    cp "$LOGS/appcast.xml" docs/appcast.xml
+    echo "  docs/appcast.xml updated: commit it to main after the release is published"
+  fi
+fi
+
+# ---- 9. Optional: draft GitHub Release ------------------------------------------------------
 if [ $DRAFT = 1 ]; then
   step "Draft GitHub Release v$VERSION"
   gh release create "v$VERSION" "$OUT"/* --draft --verify-tag \
