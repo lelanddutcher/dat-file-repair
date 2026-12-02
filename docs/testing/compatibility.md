@@ -129,7 +129,7 @@ Sixteen corpus `.DAT` files had no usable reference in their own folder.
 
 | `.DAT` | Family | Reference that works | Result |
 |---|---|---|---|
-| `R5II-01` | C | R5 II `A_0026C730H250623_105158EJ` | **Repaired.** 1127 frames, 0 decode errors, audio = video, frames clean |
+| `R5II-01` | C | R5 II `A_0026C730H010203_105158EJ` | **Repaired.** 1127 frames, 0 decode errors, audio = video, frames clean |
 | `R5II-02` | C | same | **Repaired.** 135 frames |
 | `R5II-03` | C | same | **Repaired.** 20464 frames, 9.70 GB, audio 170.703875 s = video 170.703867 s |
 | `R5II-07` | C | same | **Repaired.** 12820 frames, 6.07 GB |
@@ -182,7 +182,7 @@ writes the recording **start** time in the camera's own time convention.
 
 **Examples.**
 
-1. `R5II-13`: the repaired file says 2024-11-09 17:36:58 UTC. The camera would write
+1. `R5II-13`: the repaired file says 2001-02-03 17:36:58 UTC. The camera would write
    about 16:35:15. Its neighbour `B_0004C511…123428` says 16:34:28. The value is 1 h 1 m 43 s late:
    the clip's length, plus the gap between the host time zone and the camera's.
 2. `R3-02` (R3): the repaired file says 21:13:04. Its neighbour `MVI_7316` started at 19:13:28.

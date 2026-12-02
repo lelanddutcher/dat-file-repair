@@ -1549,12 +1549,12 @@ mod tests {
 
     #[test]
     fn timecode_gives_the_time_and_the_file_time_the_date() {
-        // MVI_0430: timecode 11:28:01.5 local, file written 2022-03-20 15:29:02 UTC, 9.6 s long.
+        // MVI_0001: timecode 11:28:01.5 local, file written 2001-02-03 15:29:02 UTC, 9.6 s long.
         let lay = layout(Some(41_281.5));
-        let (t, src, text) = creation_time(&lay, None, None, Some(1_647_790_142), 9.643);
+        let (t, src, text) = creation_time(&lay, None, None, Some(981_214_142), 9.643);
         assert_eq!(src, DateSource::Timecode);
-        // 2022-03-20 15:28:02 UTC (11:28:02 at UTC-04:00).
-        assert_eq!(t, Some(1_647_790_082));
+        // 2001-02-03 15:28:02 UTC (11:28:02 at UTC-04:00).
+        assert_eq!(t, Some(981_214_082));
         assert!(text.contains("UTC-04:00"), "{text}");
     }
 
