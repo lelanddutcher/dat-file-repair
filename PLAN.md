@@ -17,7 +17,7 @@ Status (2026-11-27): **M0–M5 done. v0.1.0 is public.**
 - New UI (2026-12-02): the window is now Rust (Leptos), the Strips + List design shared with
   FootageFix (`docs/dev/ui-shell.md`): folders of `.DAT`s in one job, parallel repairs, pause,
   crash resume, CSV/JSON reports, and a card-recovery screen with a card map.
-- Open (see `docs/backlog/next.md`): Windows code signing, Mac signing in CI, admin-password card
+- Open: Windows code signing, Mac signing in CI, admin-password card
   imaging, Premiere test, card time-zone check on a real Canon card, camcorder (Vixia) `.DAT` reports.
 
 A general video-repair tool (MP4/MOV without an index, GoPro, DJI, iPhone and more) is being
@@ -52,18 +52,11 @@ What we found in 37 Canon `.DAT` files in a local test corpus:
 Proof: from a 64 MB R5 II `.DAT`, `tools/repi_extract_hevc.py` + parameter sets from an unrelated
 R5 II clip decoded 135/135 frames with zero decoder errors.
 
-## Why existing tools fail
+## Prior work
 
-- `untrunc` (anthwlock fork) added a `repi` parser on 2026-11-01, but only for brand `CAEP` with
-  HEVC + AAC + timecode. It refuses `XFVC` (R5 II), PCM audio, H.264, and extra tracks like `cndm`.
-  Everything else falls back to guessing sample boundaries, which breaks on PCM audio.
-- ffmpeg cannot open a file without `moov`.
-- Commercial tools (Grau, Repairit, Stellar, Fixo) cost $30–120 and have no R5 II/R3 success reports.
-  Services (Treasured, MP4repair.org, RichardRecovery) charge from $49 per clip to $8/min.
-  Full survey: `docs/research/existing-tools.md`.
-
-The gap: **nobody walks the `repi` index for every track and every Canon brand.** With the index,
-repair is deterministic — no guessing.
+[untrunc](https://github.com/anthwlock/untrunc) (anthwlock/untrunc, GPL-2.0) pioneered
+reference-based repair and first documented the `repi` header layout. DATfix is an independent
+implementation, verified on real files.
 
 ## Repair algorithm
 
