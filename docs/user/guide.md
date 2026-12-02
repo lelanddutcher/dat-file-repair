@@ -131,6 +131,24 @@ files are deleted first.
 Rotation and keeping the reference clip's camera metadata are not in the app yet. Use the
 command line for them (`--rotate`, `--keep-reference-metadata`).
 
+### Updates
+
+From version 0.2.0 the app keeps itself up to date:
+
+- **Check for Updates…** looks for a new version now. On a Mac it is in the **DATfix** menu; on
+  Windows, in the **Help** menu.
+- **Check for Updates Automatically** (on at first) checks once a day. Click it to turn the daily
+  check off or on.
+
+When a new version is out, a window shows what changed and offers to install it. DATfix checks
+each update against its signing key before it installs it, then starts the new version. On
+Windows, choose **Install update**; the installer runs and DATfix opens again. DATfix does not
+quit for an update while it is repairing files (Windows). On a Mac, finish or pause the job first.
+
+The update check is the app's only network request. If you have version 0.1.0, which has no
+updater, download the latest version once from the
+[releases page](https://github.com/lelanddutcher/dat-file-repair/releases/latest).
+
 ## Repair with the command line
 
 The command is `datfix`. Each command prints plain words first and the technical detail below.
@@ -455,7 +473,7 @@ Do not record on the card until your video is back.
 
 ### Does DATfix upload my video?
 
-No. It runs on your computer and works without an internet connection.
+No. It runs on your computer and works without an internet connection. The app's only network request is a check for a new version.
 
 ### Is DATfix free?
 

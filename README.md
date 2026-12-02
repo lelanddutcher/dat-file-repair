@@ -37,11 +37,19 @@ computer, uploads nothing, and never changes the original file.
 | Command line, Mac (Intel) | `datfix-cli-<version>-x86_64-apple-darwin.tar.gz` |
 | Command line, Windows | `datfix-cli-<version>-x86_64-pc-windows-msvc.zip` |
 
-`SHA256SUMS.txt` lists a checksum for each file.
+`SHA256SUMS.txt` lists a checksum for each file. The release also has
+`DATfix_<version>_macos_universal.app.zip`: the same Mac app, which the app's own updater
+downloads. You do not need it.
 
 - **macOS:** the app is signed with a Developer ID and notarized by Apple, so it opens normally.
 - **Windows:** the installer is not code-signed yet. SmartScreen may warn about an unknown
   publisher. Choose **More info**, then **Run anyway**. It is tested on Windows 11.
+
+**Updates.** From version 0.2.0, DATfix can update itself. Choose **Check for Updates…** (Mac:
+the **DATfix** menu; Windows: the **Help** menu). It also checks once a day; turn that off with
+**Check for Updates Automatically** in the same menu. Each update is checked against DATfix's
+signing key before it is installed. **Version 0.1.0 has no updater:** if you have it, download
+the latest version from the link above once. Later versions then update themselves.
 
 ## Is it free?
 
@@ -162,6 +170,14 @@ Details: [Canon `.DAT` format](docs/format/canon-dat-format.md) ·
 
 DATfix runs on your computer. It never uploads your files and works without an internet connection.
 
+The app's only network request is a check for a new version. It downloads the update list
+(`appcast.xml`) from this project's GitHub Pages site, and an update file from GitHub only when
+you choose to install one. It sends nothing about you, your computer or your files. Turn off the
+daily check with **Check for Updates Automatically**. The command-line tool makes no network
+requests. The Mac app and its updates are signed with a Developer ID and notarized by Apple. The
+Windows installer is not code-signed yet; its updates are still checked against DATfix's
+signing key before they run.
+
 A repaired file does not carry another clip's identity. DATfix copies only the settings a player
 needs from the reference clip. It leaves out that clip's thumbnail, lens, serial numbers, dates and
 location, and takes the camera model and recording date from your `.DAT`. To keep the reference
@@ -218,7 +234,7 @@ No. The video and audio bytes are copied as they are.
 
 ### Does it upload my video?
 
-No. DATfix runs on your computer and works without an internet connection.
+No. DATfix runs on your computer and works without an internet connection. The app's only network request is a check for a new version.
 
 ### Do I need a healthy clip from the same camera?
 

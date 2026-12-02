@@ -39,7 +39,8 @@ A repair counts only when all of these pass:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd app && npm ci && npm run build      # front-end typecheck + bundle
+cd app/ui && trunk build --release     # the Leptos interface, into app/dist
+scripts/sync-ui-shell.sh --check       # the shared shell is unchanged
 cd app && cargo tauri dev              # run the desktop app
 ```
 

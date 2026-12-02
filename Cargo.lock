@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "datfix"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "datfix-core",
@@ -785,13 +785,15 @@ dependencies = [
 
 [[package]]
 name = "datfix-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "datfix-core",
  "fs4",
  "ignore",
  "job-protocol",
  "libc",
+ "objc2",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",
@@ -804,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "datfix-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "memchr",

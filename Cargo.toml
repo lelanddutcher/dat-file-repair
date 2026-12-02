@@ -10,7 +10,7 @@ members = ["crates/datfix-core", "crates/datfix", "app/protocol", "app/src-tauri
 default-members = ["crates/datfix-core", "crates/datfix", "app/protocol"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"

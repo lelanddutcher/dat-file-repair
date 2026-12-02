@@ -13,3 +13,6 @@ node_modules/
 /dist/
 # ffmpeg/ffprobe sidecars, built by scripts/build-ffmpeg.sh (docs/dev/ffmpeg-bundling.md)
 /app/src-tauri/binaries/
+
+# Sparkle.framework and WinSparkle.dll, fetched by scripts/fetch-updater.sh
+/app/src-tauri/updater/
