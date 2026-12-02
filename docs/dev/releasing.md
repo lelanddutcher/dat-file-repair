@@ -232,7 +232,15 @@ yet.
    `DATFIX_DEV_APPCAST=http://127.0.0.1:8765/appcast.xml` (and `DATFIX_DEV_UPDATE_CHECK=1` to
    check at once). Install the update; the app must restart as the newer version.
 4. On Windows, the same with two NSIS installers (`--bundles nsis`, plus
-   `tauri.winsparkle.conf.json`), run from a desktop session.
+   `tauri.winsparkle.conf.json`). Install the older one with `/S`, serve the folder on the host
+   itself, and start the app from the desktop session (over ssh, through a one-off scheduled task
+   created with `schtasks /create … /it`). `DATFIX_DEV_UPDATE_CHECK=install` makes WinSparkle
+   download and run the installer without asking. Afterwards uninstall with `uninstall.exe /S` and
+   delete `HKCU\Software\DATfix` (WinSparkle's settings) and
+   `%LOCALAPPDATA%\io.github.lelanddutcher.datfix` (the web view's data).
+
+Results on 2026-12-02: both systems updated 0.1.9-test to 0.2.0-test and restarted as the new
+version (macOS: Sparkle's "Install Update"; Windows: WinSparkle with `/P /R`).
 
 ### To cut a release
 
