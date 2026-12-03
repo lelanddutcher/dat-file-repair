@@ -403,7 +403,15 @@ pub fn reference_rate(
             3,
         ));
     }
-    children.push(trak(9, b"tmcd", 25000, (b"tmcd", tmcd_entry()), 1000, 4));
+    // Canon's timecode track has one sample per video frame.
+    children.push(trak(
+        9,
+        b"tmcd",
+        timescale,
+        (b"tmcd", tmcd_entry()),
+        video_delta,
+        4,
+    ));
     // Mark the video as Long GOP like Canon's files.
     let v = children[1].find_mut(&[b"mdia", b"minf", b"stbl"]).unwrap();
     v.children_mut().push(tables::build_ctts(&[1000]));

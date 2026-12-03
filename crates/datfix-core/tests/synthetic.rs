@@ -907,10 +907,6 @@ fn rate_and_sound_matrix() {
     let dir = tempfile::tempdir().unwrap();
     for (ts, fd, f) in rates {
         for aac in [true, false] {
-            // AAC above 60 fps waits for the group-length tolerance in the track mapping.
-            if aac && ts / fd > 60 {
-                continue;
-            }
             let cell = format!("{ts}/{fd} {}", if aac { "AAC" } else { "no sound" });
             // 200 intervals: about 100 s, enough to tell 23.976 from 24 and 119.88 from 120.
             let dat = common::canon_dat(200, f, ts as u64, fd as u64, aac);
