@@ -389,9 +389,16 @@ fn print_inspect(r: &InspectReport) {
     }
     match (r.estimated_seconds, r.estimated_fps) {
         (Some(s), Some(f)) => println!(
-            "  estimated duration: {} ({} frames at {f:.3} fps)",
+            "  estimated duration: {} ({} frames at {f:.3} fps{})",
             hms(s),
-            r.video_frames
+            r.video_frames,
+            match &r.layout {
+                Some(l) if !l.rate_known() => format!(
+                    "; not measured, could be {}",
+                    l.rate_text().unwrap_or_default()
+                ),
+                _ => String::new(),
+            }
         ),
         (Some(s), None) => println!("  estimated duration: {}", hms(s)),
         _ => println!(
