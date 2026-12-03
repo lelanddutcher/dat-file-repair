@@ -84,6 +84,7 @@ async fn background<T: Send + 'static>(
                 reasons: Vec::new(),
                 details: format!("background task failed: {e}"),
                 link: None,
+                use_anyway: None,
             })
         })
 }

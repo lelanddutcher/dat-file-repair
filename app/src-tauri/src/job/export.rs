@@ -143,6 +143,8 @@ mod tests {
             mode: None,
             hint: None,
             refs: None,
+            use_anyway: None,
+            forced_clip: None,
         }
     }
 

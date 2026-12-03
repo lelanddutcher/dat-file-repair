@@ -19,8 +19,8 @@ use datfix_core::mp4::reference::Reference;
 use datfix_core::read_at::FileSource;
 use datfix_core::repair::{
     self, Checked, DateSource, Event, LostKind, Phase, RecordingHint, RefKind, ReferenceSource,
-    RepairOptions, RepairReport, Rotation, SearchOptions, Verdict, check_reference, choose_profile,
-    search_references,
+    RepairOptions, RepairReport, Rotation, SearchOptions, Verdict, check_reference_with,
+    choose_profile, search_references,
 };
 use datfix_core::verify::{self, Grade};
 use datfix_core::volume::{self, VolumeInfo};
@@ -117,6 +117,8 @@ pub struct CandidateView {
     pub reason: Option<String>,
     /// The technical reason.
     pub detail: Option<String>,
+    /// Turned away only by a check that can be wrong: the person may use it anyway.
+    pub overridable: bool,
 }
 
 /// The settings chosen for one `.DAT`, or why none fit.
@@ -141,6 +143,8 @@ pub struct ReferenceMatch {
     /// Clips checked by a search (0 for a single clip or the built-in settings).
     pub checked: usize,
     pub candidates: Vec<CandidateView>,
+    /// The clip that did not fit, when only a check that can be wrong turned it away.
+    pub use_anyway: Option<PathBuf>,
 }
 
 /// What a finished repair produced.
@@ -265,6 +269,8 @@ pub struct RepairChoices {
     pub rotation: Option<Rotation>,
     /// Copy the reference clip's camera metadata (thumbnail, serial numbers, dates, location).
     pub keep_reference_metadata: bool,
+    /// Use the clip even though a frame-rate or recording-mode check turned it away.
+    pub force_reference: bool,
 }
 
 /// A temporary file left by a repair that was killed.
@@ -327,6 +333,10 @@ pub struct AppError {
     pub details: String,
     /// A web page that helps, for example the issue form for a recording DATfix cannot read.
     pub link: Option<String>,
+    /// A clip turned away only by a check that can be wrong (frame rate, recording mode). The
+    /// person may use it anyway.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_anyway: Option<PathBuf>,
 }
 
 impl AppError {
@@ -339,6 +349,7 @@ impl AppError {
             next_step: next_step.into(),
             reasons: Vec::new(),
             link: None,
+            use_anyway: None,
         }
     }
 
@@ -723,19 +734,22 @@ pub fn inspect(
 }
 
 /// Checks one clip the person chose against an indexed `.DAT`. The clip always wins: when it
-/// does not fit, the result says why and nothing else is tried.
+/// does not fit, the result says why and nothing else is tried. `force` uses it anyway after a
+/// frame-rate or recording-mode mismatch ("Use this clip anyway").
 pub fn check_reference_file(
     dat: &Path,
     index: &DatIndex,
     clip: &Path,
+    force: bool,
 ) -> AppResult<ReferenceMatch> {
     let (src, lay) = open_with_layout(dat, index)?;
-    let checked =
-        Reference::open(clip).and_then(|r| check_reference(&src, index, &lay, r, RefKind::User));
+    let checked = Reference::open(clip)
+        .and_then(|r| check_reference_with(&src, index, &lay, r, RefKind::User, force));
     Ok(match checked {
         Ok(c) => matched(c, None, 0, Vec::new()),
         Err(e) => {
             let m = e.user_message();
+            let use_anyway = map_error_ref(&e);
             ReferenceMatch {
                 ok: false,
                 source: SettingsSource::Clip,
@@ -751,9 +765,22 @@ pub fn check_reference_file(
                 details: e.to_string(),
                 checked: 1,
                 candidates: Vec::new(),
+                use_anyway,
             }
         }
     })
+}
+
+/// The clip of an [`CoreError::Incompatible`] whose every reason may be overridden.
+fn map_error_ref(e: &CoreError) -> Option<PathBuf> {
+    match e {
+        CoreError::Incompatible { path, reasons }
+            if !reasons.is_empty() && reasons.iter().all(|r| r.overridable) =>
+        {
+            Some(path.clone())
+        }
+        _ => None,
+    }
 }
 
 /// Picks DATfix's built-in settings for the `.DAT`.
@@ -845,6 +872,15 @@ pub fn find_reference(
         Ok(c) => Ok(matched(c, Some(note), checked, candidates)),
         Err(e) => {
             let mut err = map_error(e);
+            if checked > 0 {
+                // The person has clips; do not ask for one (issue #7).
+                err.title = "None of your clips passed DATfix's check".into();
+                err.link = Some(datfix_core::error::ISSUES_URL.to_string());
+                err.use_anyway = candidates
+                    .iter()
+                    .find(|c| c.overridable)
+                    .map(|c| c.path.clone());
+            }
             err.message = format!("{note} {}", err.message);
             err.reasons = candidates
                 .iter()
@@ -933,6 +969,7 @@ pub fn repair(
         index,
         rotation: choices.rotation,
         keep_reference_metadata: choices.keep_reference_metadata,
+        force_reference: choices.force_reference,
         hint,
         // Skip unreadable parts of a failing card (the engine default).
         ..Default::default()
@@ -1060,17 +1097,19 @@ fn matched(
         details: c.notes.join("\n"),
         checked,
         candidates,
+        use_anyway: None,
     }
 }
 
 fn candidate_view(c: &repair::Candidate) -> CandidateView {
-    let (verdict, reason, detail) = match &c.verdict {
-        Verdict::Fits => ("fits", None, None),
-        Verdict::VideoOnly { rebuilt } => ("videoOnly", None, Some(rebuilt.join(" "))),
+    let (verdict, reason, detail, overridable) = match &c.verdict {
+        Verdict::Fits => ("fits", None, None, false),
+        Verdict::VideoOnly { rebuilt } => ("videoOnly", None, Some(rebuilt.join(" ")), false),
         Verdict::Skipped { reason } => (
             "skipped",
             Some(reason.user.clone()),
             Some(reason.detail.clone()),
+            reason.overridable,
         ),
     };
     CandidateView {
@@ -1079,6 +1118,7 @@ fn candidate_view(c: &repair::Candidate) -> CandidateView {
         verdict,
         reason,
         detail,
+        overridable,
     }
 }
 
@@ -1252,10 +1292,26 @@ pub fn map_error(e: CoreError) -> AppError {
     let m = e.user_message();
     let link = match m.kind {
         "layout_not_supported" => Some(datfix_core::error::LAYOUT_ISSUE_URL.to_string()),
-        "unsupported" => Some(datfix_core::error::ISSUES_URL.to_string()),
+        // Clips were given and all turned away: the check may be wrong, so offer a report.
+        "unsupported" | "no_reference_found" | "incompatible_reference" | "no_profile" => {
+            Some(datfix_core::error::ISSUES_URL.to_string())
+        }
+        _ => None,
+    };
+    let use_anyway = match &e {
+        CoreError::Incompatible { path, reasons }
+            if !reasons.is_empty() && reasons.iter().all(|r| r.overridable) =>
+        {
+            Some(path.clone())
+        }
+        CoreError::NoReference { tried, .. } => tried
+            .iter()
+            .find(|(_, r)| r.overridable)
+            .map(|(p, _)| p.clone()),
         _ => None,
     };
     AppError {
+        use_anyway,
         link,
         kind: m.kind,
         title: m.title,
@@ -1324,6 +1380,29 @@ fn gb(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clip turned away only on the frame rate can be used anyway; one with another codec
+    /// cannot (issue #7).
+    #[test]
+    fn only_overridable_rejections_offer_use_anyway() {
+        use datfix_core::error::Reason;
+        let clip = PathBuf::from("clip.MP4");
+        let rate = CoreError::Incompatible {
+            path: clip.clone(),
+            reasons: vec![Reason::overridable("recorded at 25", "frame rate differs")],
+        };
+        let e = map_error(rate);
+        assert_eq!(e.use_anyway, Some(clip.clone()));
+        assert!(e.next_step.contains("use it anyway"), "{}", e.next_step);
+        let codec = CoreError::Incompatible {
+            path: clip,
+            reasons: vec![
+                Reason::overridable("recorded at 25", "frame rate differs"),
+                Reason::new("H.264", "codec differs"),
+            ],
+        };
+        assert_eq!(map_error(codec).use_anyway, None);
+    }
 
     #[test]
     fn suggest_output_never_reuses_a_name() {
