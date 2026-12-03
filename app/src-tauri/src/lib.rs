@@ -11,6 +11,7 @@
 //!   are shared with the Rust interface through `app/protocol`.
 //! - `commands.rs` holds the card-recovery commands and the test hooks; `job/commands.rs` the
 //!   job's commands.
+//! - `updater.rs` holds the update checks (Sparkle on macOS, WinSparkle on Windows).
 //! - `run()` below builds the window and wires everything together.
 //!
 //! The interface itself is Rust too: `app/ui`, compiled to WebAssembly by Trunk
@@ -26,6 +27,7 @@
 pub mod commands;
 pub mod engine;
 pub mod job;
+pub mod updater;
 
 use std::time::{Duration, Instant};
 
@@ -67,6 +69,8 @@ pub fn run() {
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines a window labelled \"main\"");
             window.set_title(&app.package_info().name)?;
+            // Update checks (Sparkle / WinSparkle), when the library is in the app.
+            updater::start(app.handle())?;
             // Test hook for screenshots: DATFIX_DEV_THEME=dark or light forces the theme.
             match std::env::var("DATFIX_DEV_THEME").as_deref() {
                 Ok("dark") => window.set_theme(Some(tauri::Theme::Dark))?,

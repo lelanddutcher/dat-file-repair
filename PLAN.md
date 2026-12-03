@@ -1,6 +1,6 @@
 # DATfix — plan
 
-Status (2026-11-27): **M0–M5 done. v0.1.0 is public.**
+Status (2026-12-02): **M0–M5 done. v0.1.0 is public; v0.2.0 (new UI, updater) is being released.**
 
 - Released: repo public, [v0.1.0](https://github.com/lelanddutcher/dat-file-repair/releases/tag/v0.1.0)
   with a notarized macOS universal `.dmg`, Windows NSIS and MSI installers, and CLI archives.
@@ -17,7 +17,12 @@ Status (2026-11-27): **M0–M5 done. v0.1.0 is public.**
 - New UI (2026-12-02): the window is now Rust (Leptos), the Strips + List design shared with
   FootageFix (`docs/dev/ui-shell.md`): folders of `.DAT`s in one job, parallel repairs, pause,
   crash resume, CSV/JSON reports, and a card-recovery screen with a card map.
-- Open (see `docs/backlog/next.md`): Windows code signing, Mac signing in CI, admin-password card
+- v0.2.0 (2026-12-02): the new UI, plus updates: Sparkle 2 (macOS) and WinSparkle (Windows) read
+  one EdDSA-signed appcast on GitHub Pages; "Check for Updates…" and a daily check (on by
+  default). v0.1.0 users download v0.2.0 once. Not in the app yet (the CLI has the first two):
+  per-file rotation, keeping the reference clip's metadata, single-file "Save as", the leftover
+  clean-up prompt.
+- Open: Windows code signing, Mac signing in CI, admin-password card
   imaging, Premiere test, card time-zone check on a real Canon card, camcorder (Vixia) `.DAT` reports.
 
 A general video-repair tool (MP4/MOV without an index, GoPro, DJI, iPhone and more) is being
@@ -52,18 +57,11 @@ What we found in 37 Canon `.DAT` files in a local test corpus:
 Proof: from a 64 MB R5 II `.DAT`, `tools/repi_extract_hevc.py` + parameter sets from an unrelated
 R5 II clip decoded 135/135 frames with zero decoder errors.
 
-## Why existing tools fail
+## Prior work
 
-- `untrunc` (anthwlock fork) added a `repi` parser on 2026-11-01, but only for brand `CAEP` with
-  HEVC + AAC + timecode. It refuses `XFVC` (R5 II), PCM audio, H.264, and extra tracks like `cndm`.
-  Everything else falls back to guessing sample boundaries, which breaks on PCM audio.
-- ffmpeg cannot open a file without `moov`.
-- Commercial tools (Grau, Repairit, Stellar, Fixo) cost $30–120 and have no R5 II/R3 success reports.
-  Services (Treasured, MP4repair.org, RichardRecovery) charge from $49 per clip to $8/min.
-  Full survey: `docs/research/existing-tools.md`.
-
-The gap: **nobody walks the `repi` index for every track and every Canon brand.** With the index,
-repair is deterministic — no guessing.
+[untrunc](https://github.com/anthwlock/untrunc) (anthwlock/untrunc, GPL-2.0) pioneered
+reference-based repair and first documented the `repi` header layout. DATfix is an independent
+implementation, verified on real files.
 
 ## Repair algorithm
 
@@ -88,8 +86,9 @@ repair is deterministic — no guessing.
 - **Core:** Rust library + CLI (`datfix repair broken.DAT --reference good.MP4 -o fixed.MP4`).
   Box writing via the `mp4-atom` crate (supports `hvc1`, `avc1`, `ipcm`/`lpcm`/`twos`, `co64`,
   unknown boxes as raw bytes).
-- **App:** Tauri (Rust backend, small web UI) — one window, two drop zones, one button, a progress
-  bar, a result preview. Builds for macOS (universal) and Windows. Chosen over Electron for size
+- **App:** Tauri (Rust backend, Rust/Leptos page) — one window with a job of many `.DAT`s, Strips
+  and List views, and card recovery. Updates through Sparkle / WinSparkle. Builds for macOS
+  (universal) and Windows. Chosen over Electron for size
   (~10 MB vs ~150 MB) and because the core is Rust anyway.
 - **License:** MIT. (untrunc is GPL-2.0; DATfix is its own code and cites it.)
 

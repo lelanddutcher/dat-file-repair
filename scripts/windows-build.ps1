@@ -4,7 +4,7 @@
 #
 # Usage (on the Windows host, Windows PowerShell 5.1 or later):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File windows-build.ps1 `
-#     -Mode release|test -Work <dir> -Archive <src.tar> [-Sidecars <dir>] [-Version <v>]
+#     -Mode release|test -Work <dir> -Archive <src.tar> [-Sidecars <dir>] [-Updater <dll>] [-Version <v>]
 #
 #   -Mode release  Build the NSIS setup .exe, the .msi and the CLI zip, check that both
 #                  installers carry ffmpeg.exe and ffprobe.exe, and put the renamed assets in
@@ -15,6 +15,8 @@
 #   -Archive       A `git archive --format=tar` of the commit to build.
 #   -Sidecars      A folder with ffmpeg-x86_64-pc-windows-msvc.exe and
 #                  ffprobe-x86_64-pc-windows-msvc.exe (release only).
+#   -Updater       WinSparkle.dll, the update library the app loads (release only;
+#                  scripts/fetch-updater.sh).
 #   -Version       The version in the asset names (release only).
 #
 # Needs: Rust (MSVC toolchain), Visual Studio Build Tools with the C++ workload, Node.js,
@@ -24,6 +26,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Work,
   [Parameter(Mandatory = $true)][string]$Archive,
   [string]$Sidecars,
+  [string]$Updater,
   [string]$Version
 )
 $ErrorActionPreference = 'Stop'
@@ -46,6 +49,7 @@ function Run {
 $Work = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Work))
 $Archive = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Archive))
 if ($Sidecars) { $Sidecars = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Sidecars)) }
+if ($Updater) { $Updater = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Updater)) }
 $src = Join-Path $Work 'src'
 $env:CARGO_TARGET_DIR = Join-Path $Work 'target'
 $env:CARGO_TERM_COLOR = 'never'
@@ -71,7 +75,7 @@ if ($Mode -eq 'test') {
   exit 0
 }
 
-if (-not $Sidecars -or -not $Version) { throw '-Sidecars and -Version are required for -Mode release' }
+if (-not $Sidecars -or -not $Version -or -not $Updater) { throw '-Sidecars, -Updater and -Version are required for -Mode release' }
 $triple = 'x86_64-pc-windows-msvc'
 $out = Join-Path $Work 'out'
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
@@ -87,10 +91,21 @@ foreach ($b in 'ffmpeg', 'ffprobe') {
 }
 Get-ChildItem $bin | Format-Table Name, Length -AutoSize | Out-String | Write-Output
 
+Step 'Copy the update library (WinSparkle)'
+if (-not (Test-Path $Updater)) { throw "missing $Updater" }
+$upd = Join-Path $src 'app\src-tauri\updater'
+New-Item -ItemType Directory -Force -Path $upd | Out-Null
+Copy-Item $Updater (Join-Path $upd 'WinSparkle.dll')
+
 Step 'npm ci (the Tauri command-line tool)'
 if (-not (Test-Path 'app\dist\index.html')) { throw 'app\dist is missing from the archive' }
 Push-Location app
 Run npm.cmd ci --no-audit --no-fund
+
+# Installers from earlier builds (other versions) stay in the shared target folder and would
+# make the "exactly one installer" checks below fail. Remove them first.
+$bundleDir = Join-Path $env:CARGO_TARGET_DIR "$triple\release\bundle"
+Remove-Item -Force -ErrorAction SilentlyContinue "$bundleDir\nsis\*.exe", "$bundleDir\msi\*.msi"
 
 # The bundle step can fail on a bad download of the NSIS or WiX tools. Compiled code is kept,
 # so a retry costs only the bundling.
@@ -98,7 +113,7 @@ Step "tauri build --target $triple"
 $built = $false
 for ($attempt = 1; $attempt -le 3 -and -not $built; $attempt++) {
   # tauri.prebuilt.conf.json skips beforeBuildCommand: app\dist came built from the Mac.
-  & npx.cmd tauri build --target $triple --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json
+  & npx.cmd tauri build --target $triple --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.winsparkle.conf.json --config src-tauri/tauri.prebuilt.conf.json
   if ($LASTEXITCODE -eq 0) { $built = $true } else { Write-Output "tauri build failed (attempt $attempt of 3)"; Start-Sleep 20 }
 }
 if (-not $built) { throw 'tauri build failed 3 times' }
@@ -115,18 +130,18 @@ $msi = One "$bundle\msi\DATfix_*_x64_en-US.msi"
 
 # NSIS: 7-Zip lists the files inside the setup .exe.
 # MSI: an administrative install unpacks the files without installing anything.
-Step 'Check that the installers carry ffmpeg and ffprobe'
+Step 'Check that the installers carry ffmpeg, ffprobe and WinSparkle'
 $listing = & 7z.exe l -ba $setup.FullName
 if ($LASTEXITCODE -ne 0) { throw "7z could not read $($setup.Name)" }
-foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
+foreach ($b in 'ffmpeg.exe', 'ffprobe.exe', 'WinSparkle.dll') {
   if (-not ($listing | Select-String -SimpleMatch -Quiet $b)) { throw "$b is missing from $($setup.Name)" }
 }
-$listing | Select-String -SimpleMatch '.exe' | Out-String | Write-Output
+$listing | Select-String -Pattern '\.(exe|dll)' | Out-String | Write-Output
 $unpack = Join-Path $Work 'msi-unpack'
 if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
 $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpack`"")
 if ($p.ExitCode -ne 0) { throw "msiexec /a failed with exit code $($p.ExitCode)" }
-foreach ($b in 'ffmpeg.exe', 'ffprobe.exe', 'THIRD_PARTY_NOTICES.md') {
+foreach ($b in 'ffmpeg.exe', 'ffprobe.exe', 'THIRD_PARTY_NOTICES.md', 'WinSparkle.dll') {
   $f = Get-ChildItem -Recurse -File -Path $unpack -Filter $b | Select-Object -First 1
   if (-not $f) { throw "$b is missing from $($msi.Name)" }
   if ($b -like '*.exe' -and $f.Length -lt 1MB) { throw "$b in $($msi.Name) is too small ($($f.Length) bytes)" }

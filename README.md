@@ -37,11 +37,19 @@ computer, uploads nothing, and never changes the original file.
 | Command line, Mac (Intel) | `datfix-cli-<version>-x86_64-apple-darwin.tar.gz` |
 | Command line, Windows | `datfix-cli-<version>-x86_64-pc-windows-msvc.zip` |
 
-`SHA256SUMS.txt` lists a checksum for each file.
+`SHA256SUMS.txt` lists a checksum for each file. The release also has
+`DATfix_<version>_macos_universal.app.zip`: the same Mac app, which the app's own updater
+downloads. You do not need it.
 
 - **macOS:** the app is signed with a Developer ID and notarized by Apple, so it opens normally.
 - **Windows:** the installer is not code-signed yet. SmartScreen may warn about an unknown
   publisher. Choose **More info**, then **Run anyway**. It is tested on Windows 11.
+
+**Updates.** From version 0.2.0, DATfix can update itself. Choose **Check for Updates…** (Mac:
+the **DATfix** menu; Windows: the **Help** menu). It also checks once a day; turn that off with
+**Check for Updates Automatically** in the same menu. Each update is checked against DATfix's
+signing key before it is installed. **Version 0.1.0 has no updater:** if you have it, download
+the latest version from the link above once. Later versions then update themselves.
 
 ## Is it free?
 
@@ -135,24 +143,13 @@ the scan. The scan is tested on exFAT and FAT32 card images that hold real `.DAT
 one copy deleted and one cut to 0 bytes: both came back byte for byte.
 [How card scanning works](docs/format/card-carving.md).
 
-## How DATfix compares
+## Other tools
 
-Prices and claims below were checked on each vendor's own page on 27 November 2026. They may have
-changed since. Sale prices are marked.
-
-| Tool | Cost | Canon `.DAT` notes |
-|---|---|---|
-| DATfix | Free, MIT license | Reads Canon's recovery index for every track. Runs on your computer. Verified modes are listed above. |
-| [untrunc](https://github.com/anthwlock/untrunc) (anthwlock fork) | Free, GPL-2.0 license | Pioneered this kind of repair. Since 1 November 2026 it reads Canon's recovery index for HEVC files with AAC audio and timecode; an R6 Mark II user reported a full recovery ([#303](https://github.com/anthwlock/untrunc/issues/303)). Reports for the R5 ([#170](https://github.com/anthwlock/untrunc/issues/170)), R5 C ([#215](https://github.com/anthwlock/untrunc/issues/215)) and R5 Mark II ([#84](https://github.com/anthwlock/untrunc/issues/84)) are still open. |
-| [Grau Video Repair Tool](https://main.grauonline.de/video-repair-tool/) | 29 EUR for 5 repairs or 99 EUR unlimited, one computer, plus VAT in the EU. No refunds. | Lists Canon `.DAT` files. The free demo repairs half of each file. |
-| [Wondershare Repairit](https://repairit.wondershare.com/buy/store.html) | Windows: US$39.99 a month, $69.99 a year or $99.99 perpetual (sale prices; list $69.99, $99.99, $129.99) | Says its Professional Mode handles camera `DAT` files left by a power failure. |
-| [Stellar Repair for Video](https://www.stellarinfo.com/disk-recovery/video-repair.php) | US$49.99 Standard; $59.99 Professional and $69.99 Premium (sale prices; list $109.99, $149.99) | General video repair. Names Canon among supported camera brands. |
-| [StreamSalvage](https://www.streamsalvage.com/guides/canon-dat-file-recovery) | US$29 one time, Windows only, free preview | Publishes a Canon `.DAT` guide. Rebuilds the file from a reference clip. |
-| [MP4repair.org](https://mp4repair.org/pwt6/faq2.html) (online service) | From $15. Professional formats: $79 plus $8 a minute for the first 10 minutes, then $4 a minute | You upload the file. |
-| [Treasured](https://www.aeroquartet.com/treasured/pricing.en.html) by Aero Quartet (service) | A quote after they see a sample. Their chart says half of jobs cost under $100. | A technician works on your file. |
-
-In our search (November 2026) we found no public reports of the paid tools repairing R5 Mark II or
-R3 `.DAT` files. That does not mean they cannot. If a tool or service works for you, use it.
+[untrunc](https://github.com/anthwlock/untrunc) (anthwlock fork, free, GPL-2.0) pioneered this kind
+of repair, and since November 2026 it reads Canon's recovery index for HEVC files with AAC audio and
+timecode. The layout of the `repi` header was first documented by untrunc. DATfix is an independent
+implementation, verified on real files. Paid tools and repair services also exist. If another tool
+works for you, use it.
 
 ## How it works
 
@@ -172,6 +169,14 @@ Details: [Canon `.DAT` format](docs/format/canon-dat-format.md) ·
 ## Privacy
 
 DATfix runs on your computer. It never uploads your files and works without an internet connection.
+
+The app's only network request is a check for a new version. It downloads the update list
+(`appcast.xml`) from this project's GitHub Pages site, and an update file from GitHub only when
+you choose to install one. It sends nothing about you, your computer or your files. Turn off the
+daily check with **Check for Updates Automatically**. The command-line tool makes no network
+requests. The Mac app and its updates are signed with a Developer ID and notarized by Apple. The
+Windows installer is not code-signed yet; its updates are still checked against DATfix's
+signing key before they run.
 
 A repaired file does not carry another clip's identity. DATfix copies only the settings a player
 needs from the reference clip. It leaves out that clip's thumbnail, lens, serial numbers, dates and
@@ -229,7 +234,7 @@ No. The video and audio bytes are copied as they are.
 
 ### Does it upload my video?
 
-No. DATfix runs on your computer and works without an internet connection.
+No. DATfix runs on your computer and works without an internet connection. The app's only network request is a check for a new version.
 
 ### Do I need a healthy clip from the same camera?
 

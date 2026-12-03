@@ -101,6 +101,7 @@ The files go to `dist/<version>/` (ignored by git):
 | File | What it is |
 |---|---|
 | `DATfix_<v>_macos_universal.dmg` | The desktop app for Apple silicon and Intel Macs |
+| `DATfix_<v>_macos_universal.app.zip` | The same app, zipped: the file the Mac updater downloads |
 | `DATfix_<v>_windows_x64-setup.exe` | The Windows installer (NSIS) |
 | `DATfix_<v>_windows_x64_en-US.msi` | The Windows installer (MSI), for managed installs |
 | `datfix-cli-<v>-aarch64-apple-darwin.tar.gz` | The CLI for Apple silicon, with `README.md` and `LICENSE` |
@@ -109,7 +110,7 @@ The files go to `dist/<version>/` (ignored by git):
 | `ffmpeg-<f>.tar.xz`, `dav1d-<d>.tar.xz`, `build-ffmpeg.sh` | The source of the bundled ffmpeg (the LGPL source duty, `docs/dev/ffmpeg-bundling.md`) |
 | `SHA256SUMS.txt` | A SHA-256 checksum of every file above |
 
-Logs, timings and the release notes go to `dist/<version>.logs/`.
+Logs, timings, the release notes and `appcast.xml` go to `dist/<version>.logs/`.
 
 ### What it does
 
@@ -155,7 +156,10 @@ Logs, timings and the release notes go to `dist/<version>.logs/`.
 7. **Release notes and `SHA256SUMS.txt`.** The notes are `.github/workflows/release-notes.md`
    with the README's "Supported cameras" table. Every expected file must exist and be non-empty
    before the checksums are written and verified.
-8. **Optional draft release** (`--draft-release`). `gh release create v<v> --draft
+8. **Update feed.** Sparkle's `sign_update` signs the `.app.zip` and the setup `.exe` with the
+   private key in the login keychain, and `scripts/appcast.py` adds both to the feed (see
+   "Updates" below).
+9. **Optional draft release** (`--draft-release`). `gh release create v<v> --draft
    --verify-tag` uploads the files. This uses the GitHub API only, no runners.
 
 At the end it prints a time for each part.
@@ -167,9 +171,76 @@ At the end it prints a time for each part.
 | `--dev` | A dry run. The files are named `0.0.0-dev+<short sha>`. The binaries keep the `Cargo.toml` version (WiX refuses a non-numeric pre-release in an MSI version). |
 | `--version <v>` | Fail unless the app and crates are at `<v>`. |
 | `--skip-windows` | Build only the macOS files. No `SHA256SUMS.txt` is written, because the set is incomplete. |
-| `--sign` | Sign and notarize the macOS app with `scripts/release-macos.sh`. It needs `APPLE_SIGNING_IDENTITY`, `DATFIX_NOTARY_PROFILE` and the maintainer's login keychain, so run it from a GUI-session shell. |
+| `--sign` | Sign and notarize the macOS app (and Sparkle inside it) with `scripts/release-macos.sh`. It needs `APPLE_SIGNING_IDENTITY`, `DATFIX_NOTARY_PROFILE` and the maintainer's login keychain, so run it from a GUI-session shell. |
 | `--draft-release` | Create a draft GitHub Release and upload the files. The tag `v<v>` must exist on GitHub and point at `HEAD`. |
 | `--out <dir>` | Output root instead of `dist`. |
+
+### Updates
+
+The app updates itself with **Sparkle 2** on macOS and **WinSparkle** on Windows. Both are
+open-source update libraries that read the same feed and check each download against the same
+key.
+
+- **The feed** is `docs/appcast.xml`, an RSS file in Sparkle's "appcast" format. GitHub Pages
+  serves it at `https://lelanddutcher.github.io/dat-file-repair/appcast.xml`. Each release adds
+  two items, one per system (`sparkle:os="macos"` and `"windows-x64"`), because each library
+  skips items for the other system. The enclosures point at the GitHub Release assets: the
+  `.app.zip` on macOS, the NSIS setup `.exe` on Windows (run with `/P /R`: progress only, no
+  questions, start the app after).
+- **The key** is an EdDSA (ed25519) pair made for DATfix only with Sparkle's `generate_keys
+  --account datfix`. The private half stays in the maintainer's login keychain (and an offline
+  backup); `sign_update --account datfix` reads it there. The public half is `SUPublicEDKey` in
+  `app/src-tauri/Info.plist` and `PUBLIC_ED_KEY` in `app/src-tauri/src/updater.rs`; a unit test
+  checks they agree. **Never commit the private key.** If it is lost, installed apps cannot
+  accept any later update.
+- **The libraries** are downloaded by `scripts/fetch-updater.sh`, which pins each version and
+  SHA-256, into `app/src-tauri/updater/` (ignored by git). Two config overlays add them to the
+  bundle: `tauri.sparkle.conf.json` (`Sparkle.framework` in `Contents/Frameworks`) and
+  `tauri.winsparkle.conf.json` (`WinSparkle.dll` beside the program). The app loads them at run
+  time, so a build without them (`cargo tauri dev`) works and has no update menu.
+- **macOS signing.** Sparkle's helpers (`Installer.xpc`, `Downloader.xpc`, `Autoupdate`,
+  `Updater.app`) come ad-hoc signed. `scripts/sign-sparkle.sh` signs them with the Developer
+  ID, the hardened runtime and a timestamp, inside out, then seals the app again.
+  `release-macos.sh` therefore bundles only the `.app` with Tauri, signs Sparkle, checks every
+  signature, and then makes the `.dmg` itself with `hdiutil`. After notarization it staples the
+  app and zips it with `ditto` for the feed.
+- **The app** (`app/src-tauri/src/updater.rs`) adds **Check for Updates…** and **Check for
+  Updates Automatically** (a tick item, on by default, saved in `updater.json` in the app's
+  config folder) to the DATfix menu (macOS) or a Help menu (Windows). With the tick on, the
+  library checks once a day. On Windows, WinSparkle asks the app before it quits for the
+  installer; the app says no while files are repairing.
+- **Network.** The libraries make the app's only network requests: the feed, and the update
+  file when the person installs one. The page's content security policy is unchanged
+  (`connect-src` stays local): the libraries are native code, not the web view.
+- **v0.1.0 has no updater.** Its users download v0.2.0 once by hand; the README and the
+  release notes say so.
+
+**Publishing order.** Pages serves `docs/appcast.xml` from `main`. Merge the new feed only after
+the GitHub Release is published, or apps would find an update whose files are not downloadable
+yet.
+
+**Testing an update locally** (no real release involved):
+
+1. Build two versions of the app with the Sparkle overlay and an inline version, for example
+   `npx tauri build --bundles app --config src-tauri/tauri.sparkle.conf.json --config
+   '{"version":"0.1.9-test"}'`, then `scripts/sign-sparkle.sh` on each `.app`. Do the same with
+   `0.2.0-test`.
+2. Zip the newer app with `ditto -c -k --sequesterRsrc --keepParent`, sign it with
+   `sign_update --account datfix`, and write a feed with `DATFIX_APPCAST_BASE=http://127.0.0.1:8765
+   python3 -I scripts/appcast.py …`.
+3. Serve the folder (`python3 -m http.server 8765 --bind 127.0.0.1`) and start the older app with
+   `DATFIX_DEV_APPCAST=http://127.0.0.1:8765/appcast.xml` (and `DATFIX_DEV_UPDATE_CHECK=1` to
+   check at once). Install the update; the app must restart as the newer version.
+4. On Windows, the same with two NSIS installers (`--bundles nsis`, plus
+   `tauri.winsparkle.conf.json`). Install the older one with `/S`, serve the folder on the host
+   itself, and start the app from the desktop session (over ssh, through a one-off scheduled task
+   created with `schtasks /create … /it`). `DATFIX_DEV_UPDATE_CHECK=install` makes WinSparkle
+   download and run the installer without asking. Afterwards uninstall with `uninstall.exe /S` and
+   delete `HKCU\Software\DATfix` (WinSparkle's settings) and
+   `%LOCALAPPDATA%\io.github.lelanddutcher.datfix` (the web view's data).
+
+Results on 2026-12-02: both systems updated 0.1.9-test to 0.2.0-test and restarted as the new
+version (macOS: Sparkle's "Install Update"; Windows: WinSparkle with `/P /R`).
 
 ### To cut a release
 
@@ -186,6 +257,8 @@ At the end it prints a time for each part.
    ```
 
 5. Check the files (next section). Open the draft release on GitHub, edit "Changes", publish.
+6. Commit the updated `docs/appcast.xml` to `main` (through a pull request). Pages then serves
+   the new feed, and installed apps offer the update.
 
 A dry run is `scripts/release-local.sh --dev`. The first DATfix run (2026-12-01, ffmpeg cache
 seeded from FootageFix) took about 9 minutes: the macOS app 8 minutes with a cold Rust build, and
