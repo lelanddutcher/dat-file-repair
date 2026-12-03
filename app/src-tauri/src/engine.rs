@@ -71,7 +71,7 @@ pub struct DatSummary {
     pub contents: String,
     /// Complete video frames divided by the frame rate.
     pub estimated_seconds: Option<f64>,
-    /// Frame rate as people write it ("119.88"), when known.
+    /// Frame rate as people write it ("119.88"), when measured.
     pub frame_rate: Option<String>,
     pub video_frames: u64,
     /// True when the last group of samples was cut off mid-write.
@@ -516,9 +516,7 @@ pub fn fingerprint(lay: Option<&DatLayout>, size: Option<(u32, u32)>) -> Fingerp
         Some(c) if c == *b"avc1" => "H.264",
         _ => "Video",
     };
-    let rate = lay
-        .frame_rate
-        .map(|r| format!("{}p", layout::fps_text(r.fps())));
+    let rate = lay.rate_text();
     let sound = match lay.family {
         layout::Family::C => format!("{} channels 24-bit PCM", lay.pcm_streams),
         layout::Family::B => "16-bit PCM sound".into(),
@@ -1232,7 +1230,12 @@ fn describe(dat: &Path, r: &InspectReport) -> DatSummary {
         camera_known: r.camera.is_some(),
         contents: parts.join(", "),
         estimated_seconds: r.estimated_seconds,
-        frame_rate: r.estimated_fps.map(layout::fps_text),
+        // A rate guessed from the group size alone is not shown: 12 frames per group can be
+        // 23.98p, 24p or 25p.
+        frame_rate: match &r.layout {
+            Some(l) if !l.rate_known() => None,
+            _ => r.estimated_fps.map(layout::fps_text),
+        },
         video_frames: r.video_frames,
         cut_off: r.truncation.is_some(),
         fingerprint: fingerprint(r.layout.as_ref(), None),
