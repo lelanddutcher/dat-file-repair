@@ -26,6 +26,9 @@ use crate::engine::{
 pub enum ClipChoice<'a> {
     /// The person chose this clip for the group.
     Chosen(&'a Path),
+    /// The person pressed "Use this clip anyway": use it even though a frame-rate or
+    /// recording-mode check turned it away.
+    Forced(&'a Path),
     /// Search these folders (a rescue's copied clips), then the built-in settings.
     Search(&'a Path),
     /// Search the `.DAT`'s folder (or its card), then the built-in settings.
@@ -46,6 +49,15 @@ impl Diagnosis {
         self.settings.as_ref().is_ok_and(|m| m.ok)
     }
 
+    /// A clip turned away only by a check that can be wrong; the person may use it anyway.
+    pub fn use_anyway(&self) -> Option<PathBuf> {
+        match &self.settings {
+            Ok(m) if !m.ok => m.use_anyway.clone(),
+            Err(e) => e.use_anyway.clone(),
+            _ => None,
+        }
+    }
+
     /// The clip the repair uses; `None` for the built-in settings.
     pub fn clip(&self) -> Option<PathBuf> {
         match &self.settings {
@@ -64,7 +76,8 @@ pub fn diagnose(
     let stop = cancel.clone();
     let (summary, index) = engine::inspect(path, cancel, &mut |_| {})?;
     let settings = match clip {
-        ClipChoice::Chosen(c) => engine::check_reference_file(path, &index, c),
+        ClipChoice::Chosen(c) => engine::check_reference_file(path, &index, c, false),
+        ClipChoice::Forced(c) => engine::check_reference_file(path, &index, c, true),
         ClipChoice::Search(dir) => {
             engine::find_reference(path, &index, &[dir.to_path_buf()], true, &stop, &mut |_| {})
         }
@@ -86,6 +99,7 @@ pub fn diagnose(
 pub fn repair(
     path: &Path,
     clip: Option<&Path>,
+    force: bool,
     output: &Path,
     index: Option<Arc<DatIndex>>,
     hint: Option<RecordingHint>,
@@ -97,7 +111,10 @@ pub fn repair(
         clip,
         output,
         index,
-        RepairChoices::default(),
+        RepairChoices {
+            force_reference: force,
+            ..RepairChoices::default()
+        },
         hint,
         cancel,
         &mut |p| match &p {

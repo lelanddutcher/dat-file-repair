@@ -38,8 +38,9 @@ use std::time::{Duration, Instant};
 
 use datfix_core::repair::RecordingHint;
 use job_protocol::{
-    Attempt, ClipSlot, FileDetail, FileId, FileRow, JobEvent, JobView, LossKind, Lost, MethodPlan,
-    Outcome, OutputMode, Phase, RepairView, ScanView, Settings, Span, Status, Track,
+    Attempt, ClipSlot, DetailAction, FileDetail, FileId, FileRow, JobEvent, JobView, LossKind,
+    Lost, MethodPlan, Outcome, OutputMode, Phase, RepairView, ScanView, Settings, Span, Status,
+    Track,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -95,6 +96,12 @@ pub struct FileRec {
     /// Healthy clips a rescue copied off the card, searched for this file's settings.
     #[serde(default)]
     pub refs: Option<PathBuf>,
+    /// A clip turned away only by a check that can be wrong (frame rate, recording mode).
+    #[serde(default)]
+    pub use_anyway: Option<PathBuf>,
+    /// The person pressed "Use this clip anyway": diagnose and repair with this clip, forced.
+    #[serde(default)]
+    pub forced_clip: Option<PathBuf>,
 }
 
 /// The repair queue's current run: from "Repair" until the queue is empty.
@@ -330,6 +337,8 @@ impl Job {
                 mode: None,
                 hint: None,
                 refs: None,
+                use_anyway: None,
+                forced_clip: None,
             },
         );
         self.diag_q.push_back(id);
@@ -680,7 +689,7 @@ impl JobHandle {
                             let r = (
                                 id,
                                 f.path.clone(),
-                                clip,
+                                (clip, f.forced_clip.clone()),
                                 f.refs.clone(),
                                 j.generation,
                                 j.scan_cancel.clone(),
@@ -693,16 +702,20 @@ impl JobHandle {
                     j = self.0.work.wait(j).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let choice = match (clip.as_deref(), refs.as_deref()) {
-                (Some(c), _) => ClipChoice::Chosen(c),
-                (None, Some(r)) => ClipChoice::Search(r),
-                (None, None) => ClipChoice::Auto,
+            let (clip, forced) = clip;
+            let choice = match (forced.as_deref(), clip.as_deref(), refs.as_deref()) {
+                (Some(c), _, _) => ClipChoice::Forced(c),
+                (None, Some(c), _) => ClipChoice::Chosen(c),
+                (None, None, Some(r)) => ClipChoice::Search(r),
+                (None, None, None) => ClipChoice::Auto,
             };
             let mut result = dat::diagnose(&path, choice, cancel.clone());
             // The camera is known only now. If its group has a clip and the file needs one,
             // diagnose again with the clip.
             let cam = match &result {
-                Ok(d) if clip.is_none() && !d.ready() => Some(camera_group(&d.summary)),
+                Ok(d) if clip.is_none() && forced.is_none() && !d.ready() => {
+                    Some(camera_group(&d.summary))
+                }
                 _ => None,
             };
             if let Some(cam) = cam {
@@ -853,7 +866,9 @@ impl JobHandle {
                             };
                             let f = j.files.get_mut(&id).expect("checked above");
                             f.row.line = "Repairing".into();
-                            if cam_clip.is_some() {
+                            if let Some(c) = f.forced_clip.clone() {
+                                f.clip = Some(c);
+                            } else if cam_clip.is_some() {
                                 f.clip = cam_clip;
                             }
                             j.view_dirty = true;
@@ -889,10 +904,12 @@ impl JobHandle {
     ) {
         let t0 = Instant::now();
         let mut log = vec![format!("{}  Repair started", stamp(t0))];
-        let (settings, hint) = {
+        let (settings, hint, force) = {
             let j = self.lock();
             let hint = j.files.get(&id).and_then(|f| f.hint.clone());
-            (j.settings.clone(), hint)
+            let force =
+                clip.is_some() && j.files.get(&id).and_then(|f| f.forced_clip.as_deref()) == clip;
+            (j.settings.clone(), hint, force)
         };
         let out_settings = OutputSettings {
             mode: match settings.output {
@@ -954,6 +971,7 @@ impl JobHandle {
         let result = dat::repair(
             input,
             clip,
+            force,
             &plan.path,
             index,
             hint,
@@ -1094,6 +1112,8 @@ impl JobHandle {
                 j.set_status(id, Status::Reading);
                 if let Some(f) = j.files.get_mut(&id) {
                     f.row.line = "Reading the file with the clip".into();
+                    // A new clip replaces one used anyway.
+                    f.forced_clip = None;
                 }
                 j.diag_q.push_back(id);
             }
@@ -1154,7 +1174,32 @@ impl JobHandle {
         let mut d = persist::load_detail(&self.0.dir, id).unwrap_or_else(|| blank_detail(f));
         d.output = f.output.as_ref().map(|p| p.display().to_string());
         d.output_notice = f.output_notice.clone();
+        d.copy_text = Some(copy_text(&d));
         Some(d)
+    }
+
+    /// Runs a back-end action from the inspector ([`FileDetail::actions`]). Returns false
+    /// when the action does not apply to the file (any more).
+    pub fn action(&self, id: FileId, action: &str) -> bool {
+        let ok = {
+            let mut j = self.lock();
+            let Some(f) = j.files.get_mut(&id) else {
+                return false;
+            };
+            match action {
+                USE_CLIP_ANYWAY if f.use_anyway.is_some() && !f.row.status.is_outcome() => {
+                    f.forced_clip = f.use_anyway.take();
+                    f.row.line = "Reading the file with the clip, as asked".into();
+                    j.set_status(id, Status::Reading);
+                    j.diag_q.push_back(id);
+                    j.view_dirty = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        self.0.work.notify_all();
+        ok
     }
 
     /// The repaired file and its length, for preview frames.
@@ -1331,6 +1376,8 @@ impl JobHandle {
                     mode: None,
                     hint: None,
                     refs: None,
+                    use_anyway: None,
+                    forced_clip: None,
                 };
                 j.files.insert(i, rec);
             }
@@ -1525,6 +1572,19 @@ pub fn camera_group(s: &crate::engine::DatSummary) -> String {
     }
 }
 
+/// The inspector action that repairs with a clip a check turned away.
+const USE_CLIP_ANYWAY: &str = "use_clip_anyway";
+
+/// The text of "Copy details", with the home folder and all but the last folder of every path
+/// left out: people paste it into public issues.
+fn copy_text(d: &FileDetail) -> String {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok();
+    let raw = format!("{}\n\n{}\n\n{}", d.path, d.log.join("\n"), d.technical);
+    job_protocol::redact_paths(&raw, home.as_deref())
+}
+
 /// The detail of a file whose diagnosis has not been saved.
 fn blank_detail(f: &FileRec) -> FileDetail {
     FileDetail {
@@ -1543,6 +1603,8 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         outcome: None,
         log: Vec::new(),
         technical: String::new(),
+        actions: Vec::new(),
+        copy_text: None,
     }
 }
 
@@ -1567,6 +1629,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<Diagnosis, AppError>) -> File
             return detail;
         }
     };
+    f.use_anyway = d.use_anyway();
     let s = &d.summary;
     f.row.camera = camera_group(s);
     f.mode = Some(s.fingerprint.mode.clone());
@@ -1645,7 +1708,12 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<Diagnosis, AppError>) -> File
         Err(e) => {
             f.needs_clip = true;
             f.row.status = Status::NeedsClip;
-            f.row.line = "Needs a healthy clip from the same camera".into();
+            // When clips were found and turned away, say that; do not ask for a clip.
+            f.row.line = if e.kind == "no_reference_found" || e.use_anyway.is_some() {
+                e.title.clone()
+            } else {
+                "Needs a healthy clip from the same camera".into()
+            };
             f.row.note = Some(e.message.clone());
             detail.warnings.extend(e.reasons.iter().cloned());
             detail.technical = format!("{}\n{}", detail.technical, e.details);
@@ -1662,6 +1730,20 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<Diagnosis, AppError>) -> File
         why,
     });
     detail.clip = f.clip.as_ref().map(|p| p.display().to_string());
+    if let Some(c) = &f.use_anyway {
+        detail.actions.push(DetailAction {
+            action: USE_CLIP_ANYWAY.into(),
+            label: "Use this clip anyway".into(),
+            hint: format!(
+                "Repair with {} although DATfix's frame-rate or recording-mode check turned it \
+                 away. Use it only if you know it was recorded on the same camera in the same \
+                 mode. Every frame is still checked, and the result says if the sound and \
+                 picture lengths disagree.",
+                c.file_name()
+                    .map_or_else(|| c.display().to_string(), |n| n.to_string_lossy().into())
+            ),
+        });
+    }
     detail.log.push(format!("Diagnosis: {}", f.row.line));
     detail
 }
@@ -1878,6 +1960,8 @@ mod tests {
             mode: None,
             hint: None,
             refs: None,
+            use_anyway: None,
+            forced_clip: None,
         }
     }
 
