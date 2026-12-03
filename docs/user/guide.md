@@ -367,7 +367,7 @@ Keep the `.DAT` unchanged and
 [share a sample](https://github.com/lelanddutcher/dat-file-repair/issues/new/choose) so a later
 version can support it.
 
-### DATfix needs a healthy clip from this camera
+### No built-in settings fit this recording
 
 DATfix has no built-in settings for this mode. Choose one clip that plays normally, from the same
 camera, with the same resolution, frame rate and sound settings. Then please send a camera report so
@@ -383,10 +383,18 @@ Choose a healthy clip from the same camera and mode.
 The clip was recorded with different settings. The screen lists each difference. Choose another
 clip from the same camera and mode, or repair without a clip.
 
-### No matching clip found
+Some differences come from a check that can be wrong: the frame rate and the recording mode. When
+a recording has no uncompressed sound, DATfix can only estimate its frame rate. If you know the
+clip was recorded on the same camera in the same mode, use it anyway: in the app, press **Use
+this clip anyway**; on the command line, add `--use-anyway` to `--reference`. DATfix still checks
+every frame against the clip. The report warns when the sound and picture lengths disagree, which
+is how a wrong frame rate shows.
 
-None of the clips in the folder was recorded with the same settings. The screen lists why each one
-was skipped. Choose a clip from the same camera and mode, or use the built-in settings.
+### No matching clip found / None of your clips passed DATfix's check
+
+None of the clips in the folder passed DATfix's check. The screen lists why each one was skipped.
+Choose a clip from the same camera and mode, or use the built-in settings. If you are sure a clip
+matches, use it anyway (see above) and please report it: the check may be wrong for your mode.
 
 ### The healthy clip can't be read
 
