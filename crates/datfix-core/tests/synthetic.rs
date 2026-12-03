@@ -944,3 +944,36 @@ fn rate_and_sound_matrix() {
         }
     }
 }
+
+/// Sound and picture lengths before fitting: they agree at the right rate and disagree at a
+/// wrong one, which the fitted output can no longer show (issue #7: 23.976 against 25).
+#[test]
+fn raw_lengths_show_a_wrong_rate() {
+    use datfix_core::read_at::FileSource;
+    use datfix_core::{mapping, repi};
+    let dir = tempfile::tempdir().unwrap();
+    // 80 intervals of 6 frames at 25 fps with two PCM tracks: 19.2 s.
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &common::dat(80, 2));
+    let ref_path = dir.path().join("ref.MP4");
+    write(&ref_path, &common::reference(2, &common::dat(2, 2)[16..]));
+    let src = FileSource::open(&dat_path).unwrap();
+    let index = repi::walk(&src, &mut |_| true).unwrap();
+    let mut reference = Reference::open(&ref_path).unwrap();
+    let plans = mapping::map_tracks(&index, &reference).unwrap().plans;
+
+    let raw = repair::raw_lengths(&reference, &plans, 6, 0.0).unwrap();
+    assert!(raw.agree(), "{raw:?}");
+    assert!((raw.video_seconds - 19.2).abs() < 1e-9);
+
+    // The same frames at 23.976 fps: 20.02 s of picture against 19.2 s of sound.
+    let vi = reference
+        .tracks
+        .iter()
+        .position(|t| t.kind == TrackKind::Video)
+        .unwrap();
+    reference.tracks[vi].timescale = 24_000;
+    reference.tracks[vi].sample_delta = 1001;
+    let raw = repair::raw_lengths(&reference, &plans, 6, 0.0).unwrap();
+    assert!(!raw.agree(), "{raw:?}");
+}

@@ -206,12 +206,21 @@ pub fn score(
         .map(|a| (a - video_len).abs())
         .filter(|d| *d > tolerance)
         .collect();
-    let sync_ok = off.is_empty();
+    // The lengths above are after fitting, so they agree by construction. The raw lengths are
+    // what can show a wrong frame rate.
+    let raw_off = report.raw_lengths.as_ref().filter(|r| !r.agree());
+    let sync_ok = off.is_empty() && raw_off.is_none();
     part(
         "sync",
         if sync_ok { 100.0 } else { 0.0 },
         100,
-        if audio_lens.is_empty() {
+        if let Some(r) = raw_off {
+            format!(
+                "before fitting, the sound lasted {:.2} s and the picture {:.2} s: the frame rate \
+                 may be wrong",
+                r.audio_seconds, r.video_seconds
+            )
+        } else if audio_lens.is_empty() {
             "no audio track".into()
         } else if sync_ok {
             format!(
@@ -334,6 +343,7 @@ mod tests {
             all_keyframes: false,
             video_size: Some((3840, 2160)),
             layout: layout(),
+            raw_lengths: None,
         }
     }
 
@@ -416,6 +426,31 @@ mod tests {
         // A cut inside the video group loses only the frames it declared.
         r.truncation.as_mut().unwrap().kind = Some(FourCC::new(b"vide"));
         assert_eq!(r.lost_spans()[1].frames, 5);
+    }
+
+    /// Sound and picture fitted to each other still lose the sync points when their raw
+    /// lengths disagreed: that is how a wrong frame rate shows (issue #7).
+    #[test]
+    fn raw_length_mismatch_costs_the_sync_points() {
+        use crate::repair::RawLengths;
+        let mut r = report();
+        r.raw_lengths = Some(RawLengths {
+            video_seconds: 411.5,
+            audio_seconds: 395.0,
+            allowed_seconds: 2.6,
+        });
+        let s = score(&r, Some(&probe(120, 1.0)), Some(&clean()));
+        let sync = s.parts.iter().find(|p| p.name == "sync").unwrap();
+        assert_eq!(sync.points, 0);
+        assert!(
+            sync.note.contains("frame rate may be wrong"),
+            "{}",
+            sync.note
+        );
+        assert_eq!(s.grade, Grade::Partial);
+        r.raw_lengths.as_mut().unwrap().audio_seconds = 410.0;
+        let s = score(&r, Some(&probe(120, 1.0)), Some(&clean()));
+        assert_eq!(s.total, 1000);
     }
 
     #[test]
