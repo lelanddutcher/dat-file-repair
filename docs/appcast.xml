@@ -6,6 +6,27 @@
     <description>Updates for DATfix, the free Canon .DAT repair app.</description>
     <language>en</language>
     <item>
+      <title>DATfix 0.2.1</title>
+      <pubDate>Sat, 05 Dec 2026 23:07:01 GMT</pubDate>
+      <sparkle:version>0.2.1</sparkle:version>
+      <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/lelanddutcher/dat-file-repair/releases/tag/v0.2.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/lelanddutcher/dat-file-repair/releases/download/v0.2.1/DATfix_0.2.1_macos_universal.app.zip" sparkle:os="macos"
+        length="26169046" type="application/octet-stream"
+        sparkle:edSignature="QDTZevVeq+nSETaqtYLgG2IzGhI633MqXU6TriSb50Sb9SyscSTAOQ7KbULt3nEX7jgDho8V7lgwiq33+lKwBg=="/>
+    </item>
+    <item>
+      <title>DATfix 0.2.1</title>
+      <pubDate>Sat, 05 Dec 2026 23:07:01 GMT</pubDate>
+      <sparkle:version>0.2.1</sparkle:version>
+      <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+      <sparkle:releaseNotesLink>https://github.com/lelanddutcher/dat-file-repair/releases/tag/v0.2.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/lelanddutcher/dat-file-repair/releases/download/v0.2.1/DATfix_0.2.1_windows_x64-setup.exe" sparkle:os="windows-x64" sparkle:installerArguments="/P /R"
+        length="11471546" type="application/octet-stream"
+        sparkle:edSignature="3wGahdwT6PJNE9nrh4Qo6DtjsFKkt+Duz3sRvhrZlyO7kZmOCqHbMs/EBiY65I22SFgdcRLRAYNTiNBrTKUeCg=="/>
+    </item>
+    <item>
       <title>DATfix 0.2.0</title>
       <pubDate>Wed, 02 Dec 2026 21:40:54 GMT</pubDate>
       <sparkle:version>0.2.0</sparkle:version>
