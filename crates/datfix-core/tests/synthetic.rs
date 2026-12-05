@@ -1022,6 +1022,43 @@ fn a_clip_turned_away_on_the_rate_can_be_used_anyway() {
     assert!(r.notes.iter().any(|n| n.contains("frame rate uncertain")));
 }
 
+/// "Use this clip anyway" with a clip from another mode (50p, 24 frames per group, for a 25p
+/// recording with 12): the clip is named as the cause. Before, the person was told the .DAT
+/// could not be read yet and that another clip would not help.
+#[test]
+fn a_clip_from_another_mode_used_anyway_is_named_as_the_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &common::aac_dat(40, 25, 1));
+    let fifty = dir.path().join("fifty.MP4");
+    write(
+        &fifty,
+        &common::reference_rate(
+            0,
+            &common::canon_dat(4, 24, 50, 1, true)[16..],
+            50_000,
+            1000,
+        ),
+    );
+    let opts = RepairOptions {
+        force_reference: true,
+        ..Default::default()
+    };
+    let e = repair::repair(
+        &dat_path,
+        &ReferenceSource::File(fifty),
+        &dir.path().join("out.MP4"),
+        &opts,
+        &mut |_| {},
+    )
+    .unwrap_err();
+    let Error::Incompatible { reasons, .. } = &e else {
+        panic!("expected Incompatible, got {e}");
+    };
+    assert!(reasons[0].user.contains("Even used anyway"), "{reasons:?}");
+    assert!(!reasons[0].overridable && !reasons[0].engine, "{reasons:?}");
+}
+
 /// A short 29.97p recording with AAC sound (about 10 s) cannot be told from 30p by counting.
 /// It is shown as "29.97p or 30p" and runs at 29.97p, Canon's rate. A real EOS R5 29.97p
 /// recording cut to 9.4 s was reported as 30p.

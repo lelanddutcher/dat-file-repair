@@ -216,12 +216,10 @@ pub fn video_gate_with<R: ReadAt + ?Sized>(
         if !force {
             return Err(vec![soft.remove(0)]);
         }
-        notes.extend(soft.iter().map(|r| {
-            format!(
-                "the clip was used anyway, as asked, although DATfix's check said: {}",
-                r.detail
-            )
-        }));
+        notes.extend(
+            soft.iter()
+                .map(|r| format!("{USED_ANYWAY}, although DATfix's check said: {}", r.detail)),
+        );
     }
     let ref_long = vt.has_stss || vt.has_ctts;
     let gop_reason = || {
@@ -355,6 +353,11 @@ pub fn check_reference_with<R: ReadAt + ?Sized>(
         Some(r) => layout.with_rate(r),
         None => layout.clone(),
     };
+    // A clip used anyway over a frame-rate or mode check: when its tracks then do not fit,
+    // the clip is at fault, not the engine (it was told so and used anyway).
+    let overridden = force && notes.iter().any(|n| n.starts_with(USED_ANYWAY));
+    let misfit =
+        |path: &Path, detail: String| incompatible(path, vec![Reason::new(FORCED_MISFIT, detail)]);
     match mapping::map_tracks(index, &reference) {
         Ok(mapping) => Ok(Checked {
             reference,
@@ -373,6 +376,9 @@ pub fn check_reference_with<R: ReadAt + ?Sized>(
             let h = hybrid::assemble(src, &reference, index, layout, subject).map_err(|e| {
                 let mut detail = exact.clone();
                 detail.push(e.detail.clone());
+                if overridden {
+                    return misfit(&path, detail.join("; "));
+                }
                 rejected(
                     &path,
                     vec![Reason {
@@ -385,9 +391,11 @@ pub fn check_reference_with<R: ReadAt + ?Sized>(
             // still do not map, the engine is at fault.
             let mapping = mapping::map_tracks(index, &h.reference).map_err(|mut r| {
                 r.splice(0..0, exact.iter().cloned());
-                Error::LayoutNotSupported {
-                    detail: format!("the rebuilt tracks do not fit the index: {}", r.join("; ")),
+                let detail = format!("the rebuilt tracks do not fit the index: {}", r.join("; "));
+                if overridden {
+                    return misfit(&path, detail);
                 }
+                Error::LayoutNotSupported { detail }
             })?;
             let mut why = exact.clone();
             why.dedup();
@@ -425,6 +433,15 @@ pub fn check_reference_with<R: ReadAt + ?Sized>(
         }
     }
 }
+
+/// Start of the note left when a clip is used anyway over a frame-rate or mode check.
+const USED_ANYWAY: &str = "the clip was used anyway, as asked";
+
+/// Shown when a clip used anyway does not fit after all: its tracks run at another rate or
+/// in another mode than the `.DAT`. The person chose the clip, so the clip is the cause.
+const FORCED_MISFIT: &str = "Even used anyway, this clip does not fit: its timing shows it was \
+     recorded at another frame rate or in another recording mode. Choose a clip recorded in \
+     the same mode as this .DAT.";
 
 const NOT_ORIGINAL: &str =
     "It's an edited or converted copy, not the original file from the camera.";
