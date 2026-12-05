@@ -283,24 +283,41 @@ The script checks file contents. Before you publish, also check that the app run
 
 - macOS: open the `.dmg`, start the app, and repair a small sample. The steps for a repair
   with only the bundled ffmpeg are in `docs/dev/ffmpeg-bundling.md`, "Verifying".
-- Windows: install the setup `.exe` silently on the Windows host, run the bundled ffmpeg, and
-  repair a small sample with the CLI, using only the bundled ffmpeg:
+- Windows: install the setup `.exe` silently on the Windows host and repair a small sample
+  with the installed app, using only its bundled ffmpeg. Since 0.2.0 the test hook takes a
+  `job` (`docs/dev/rust-learnings.md`, "Dev hooks"); the 0.1 form (`dats`, `reference`,
+  `outDir`) is ignored, and the app prints `{"started":true}` and then waits. The app is a GUI
+  program, and a program started over ssh runs in session 0, with no desktop. The steps below
+  run it in the desktop session through a one-off scheduled task, which is how 0.2.1 was
+  tested. Put this in `smoke.ps1` in a scratch folder on the host, next to the
+  setup `.exe` and a copy of a small sample `.DAT`:
 
   ```powershell
-  Start-Process -Wait .\DATfix_<v>_windows_x64-setup.exe -ArgumentList '/S'
-  $dir = "$env:LOCALAPPDATA\DATfix"            # NSIS installMode is currentUser
-  & "$dir\ffmpeg.exe" -hide_banner -version
-  $env:Path = 'C:\Windows\System32'                # no other ffmpeg on PATH
-  # The installed app, driven by its test hook: it finds its own ffmpeg next to datfix-app.exe.
-  $env:DATFIX_DEV_AUTORUN = '{"dats":["<copy of a small sample>"],"reference":"builtin","outDir":"<scratch folder>"}'
-  & "$dir\datfix-app.exe" | Select-String DATFIX_DEV_REPORT
-  Start-Process -Wait "$dir\uninstall.exe" -ArgumentList '/S'
+  $w = "$env:USERPROFILE\smoke"; $dir = "$env:LOCALAPPDATA\DATfix"   # NSIS installs per user
+  Start-Process -Wait "$w\DATfix_<v>_windows_x64-setup.exe" -ArgumentList '/S'
+  New-Item -ItemType Directory -Force "$w\out", "$w\job" | Out-Null
+  Copy-Item "$w\sample.DAT" "$w\out\"                # the repair is saved next to it
+  $env:Path = 'C:\Windows\System32'                     # no other ffmpeg on PATH
+  $dat = ("$w\out\sample.DAT" -replace '\\','/')
+  $env:DATFIX_DEV_AUTORUN = "{`"job`":{`"roots`":[`"$dat`"],`"start`":true}}"
+  $env:DATFIX_DEV_JOB_DIR = "$w\job"                    # keep the run apart from a real job
+  $p = Start-Process -PassThru "$dir\datfix-app.exe" -RedirectStandardOutput "$w\app-out.txt"
+  while (-not (Select-String "$w\app-out.txt" '"final"' -Quiet)) { Start-Sleep 2 }
+  Stop-Process -Id $p.Id
+  $mp4 = (Get-ChildItem "$w\out\*.mp4").FullName
+  & "$dir\ffprobe.exe" -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 $mp4
+  & "$dir\ffmpeg.exe" -v error -i $mp4 -f null -     # prints nothing
   ```
 
-  The report line must show `"checker":{"found":true,"source":"bundled",…}`, a `"decode"` with
-  `"status":"clean"` and a `"score"`. Then run the checks in `AGENTS.md`, "Verifying a repair",
-  on the output. A GUI app started over ssh runs in session 0 with no desktop; the web view still
-  loads there, but if it does not, run the same steps from a desktop session.
+  Start it with `schtasks /create /tn datfix-smoke /tr <a .cmd that runs powershell -File
+  smoke.ps1> /sc once /st 23:59 /it /f` and `schtasks /run /tn datfix-smoke` (`/it` needs the
+  user logged on to the desktop). Write the results to a log file and read it over ssh. The last
+  report line must be `{"final":{"Recovered":1}}`. Then run the checks in `AGENTS.md`,
+  "Verifying a repair", on the output. Afterwards run `uninstall.exe /S` and delete the task and
+  the folder.
+
+  Results for 0.2.1 (2026-12-05): a 137 MB EOS R5 25p `.DAT` with no clip beside it was repaired
+  with the built-in settings in 35 s: 378 frames, no decode errors, sound and picture 5 ms apart.
 
 ## Gotchas
 
