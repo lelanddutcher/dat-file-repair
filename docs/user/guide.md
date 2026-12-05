@@ -390,6 +390,10 @@ this clip anyway**; on the command line, add `--use-anyway` to `--reference`. DA
 every frame against the clip. The report warns when the sound and picture lengths disagree, which
 is how a wrong frame rate shows.
 
+If the clip still does not fit when you use it anyway, DATfix says "Even used anyway, this clip
+does not fit". The clip was recorded in another mode (for example 50p for a 25p recording), and
+using it would give a file that plays at the wrong speed. Choose a clip from the same mode.
+
 A short recording with compressed sound can show two frame rates, for example "29.97p or 30p".
 Its sound is too short to tell them apart. A clip at either rate is accepted.
 
