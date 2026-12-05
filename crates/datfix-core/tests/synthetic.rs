@@ -1022,6 +1022,39 @@ fn a_clip_turned_away_on_the_rate_can_be_used_anyway() {
     assert!(r.notes.iter().any(|n| n.contains("frame rate uncertain")));
 }
 
+/// A short 29.97p recording with AAC sound (about 10 s) cannot be told from 30p by counting.
+/// It is shown as "29.97p or 30p" and runs at 29.97p, Canon's rate. A real EOS R5 29.97p
+/// recording cut to 9.4 s was reported as 30p.
+#[test]
+fn a_short_aac_29_97p_recording_is_not_called_30p() {
+    use datfix_core::layout::{FrameRate, RateSource};
+    let dir = tempfile::tempdir().unwrap();
+    // 20 intervals of 15 frames at 29.97p: 468 AAC frames, precise to about 0.2 %.
+    let lay = aac_layout(&common::canon_dat(20, 15, 30_000, 1001, true), dir.path());
+    assert_eq!(lay.frame_rate_source, RateSource::AacCount);
+    let ntsc = FrameRate {
+        timescale: 30_000,
+        frame_duration: 1001,
+    };
+    assert_eq!(lay.frame_rate, Some(ntsc));
+    assert_eq!(
+        lay.frame_rate_twin,
+        Some(FrameRate {
+            timescale: 30_000,
+            frame_duration: 1000
+        })
+    );
+    assert_eq!(lay.rate_text().as_deref(), Some("29.97p or 30p"));
+    assert!(lay.rate_fits(30.0) && lay.rate_fits(ntsc.fps()));
+    // A clip settles it: the twin is gone.
+    let at = lay.with_rate(ntsc);
+    assert_eq!(at.frame_rate_twin, None);
+    assert_eq!(at.rate_text().as_deref(), Some("29.97p"));
+    // 200 intervals (100 s) tell the two apart.
+    let long = aac_layout(&common::canon_dat(200, 15, 30_000, 1001, true), dir.path());
+    assert_eq!((long.frame_rate, long.frame_rate_twin), (Some(ntsc), None));
+}
+
 /// Clips next to the .DAT that were all turned away: the error says so, instead of asking for
 /// a healthy clip the person already has (issue #7).
 #[test]

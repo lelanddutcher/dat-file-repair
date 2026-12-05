@@ -390,6 +390,9 @@ this clip anyway**; on the command line, add `--use-anyway` to `--reference`. DA
 every frame against the clip. The report warns when the sound and picture lengths disagree, which
 is how a wrong frame rate shows.
 
+A short recording with compressed sound can show two frame rates, for example "29.97p or 30p".
+Its sound is too short to tell them apart. A clip at either rate is accepted.
+
 ### No matching clip found / None of your clips passed DATfix's check
 
 None of the clips in the folder passed DATfix's check. The screen lists why each one was skipped.
