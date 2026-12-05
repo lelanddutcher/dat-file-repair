@@ -113,13 +113,23 @@ the rate, or take it from a reference clip:
    a frame or two. Over the whole file: rate = video frames ÷ (AAC frames × 1024 ÷ 48000). Over
    20 intervals this tells 25p from 23.976p (4 % apart). Over about 1,000 intervals it tells
    23.976p from 24p (0.1 % apart). Checked on cut copies of healthy R5 (24.00p), R6 II (23.976p)
-   and R6 (59.94p) AAC clips.
+   and R6 (59.94p) AAC clips, and on EOS R5 25p, 50p and 29.97p AAC clips (FHD and 4K DCI).
+
+   The count is off by less than one AAC frame per unbroken run of intervals: a group boundary
+   falls inside an AAC frame. On those real files it was off by 0.2 to 0.5 of a frame. Over a
+   short recording that is too coarse to tell a rate from its twin (29.97p from 30p, 23.976p
+   from 24p, 59.94p from 60p): a 9.4 s R5 29.97p recording counted 29.991. When the count lies
+   within one AAC frame per run of both twins, DATfix names both ("29.97p or 30p"). It works
+   with 29.97p, 59.94p and 119.88p, because Canon's EOS bodies do not record 30p, 60p or 120p,
+   and with the nearer of 23.976p and 24p, which the R5 records both. A clip of either twin is
+   accepted, and the clip's exact rate is then used.
 3. **No sound (family A), or too little AAC.** The rate is unknown. F only narrows it down. DATfix
    shows the candidates as an estimate, never turns away a clip because of the estimate, and takes
    the exact rate from the clip whose group size matches.
 
 Families B″, C′ and D are **not** in the `.DAT` corpus. Their layout comes from healthy MP4s only.
-B′ is checked on cut copies of healthy clips (their `mdat`), not yet on a real interrupted recording.
+B′ is checked on cut copies of healthy clips (their `mdat`, behind the 16-byte placeholder a
+`.DAT` starts with), not yet on a real interrupted recording.
 
 ## 5. Byte layout of one interval
 

@@ -32,6 +32,10 @@ pub const ALIGN_SLACK: u64 = 7;
 const AAC_FRAME_SAMPLES: f64 = 1024.0;
 /// AAC frames needed before their count is trusted as a frame-rate measurement (about 8.5 s).
 const MIN_AAC_FRAMES: u64 = 400;
+/// AAC frames by which the count of one unbroken run is off in practice: a group boundary
+/// falls inside an AAC frame. Eight real EOS R5, R6 and R6 Mark II recordings (10 s to 80 s)
+/// were off by 0.2 to 0.5 of a frame. Used only to tell twin rates (29.97p, 30p) apart.
+const AAC_ROUNDING_PER_RUN: f64 = 1.0;
 /// AAC frames by which one unbroken run of intervals may be off: the encoder may hold a few
 /// frames back at the start and the end.
 const AAC_SLACK_PER_RUN: f64 = 4.0;
@@ -231,6 +235,10 @@ pub struct DatLayout {
     pub frame_rate_source: RateSource,
     /// Relative precision of `frame_rate` (0.001 = 0.1 %).
     pub frame_rate_tolerance: f64,
+    /// The rate with the same nominal value (30p for 29.97p, 24p for 23.976p) that an AAC
+    /// count over a short recording could not rule out. `frame_rate` is then the likelier one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate_twin: Option<FrameRate>,
     #[serde(serialize_with = "ser_code")]
     pub body_code: Option<[u8; 3]>,
     pub body: Option<&'static str>,
@@ -316,16 +324,30 @@ impl DatLayout {
         out.frame_rate = Some(rate);
         out.frame_rate_source = RateSource::Reference;
         out.frame_rate_tolerance = 0.001;
+        out.frame_rate_twin = None;
         if let Some(c) = out.start.timecode_counter {
             out.start.timecode_seconds = Some(c as f64 / rate.fps());
         }
         out
     }
 
-    /// The frame rate as people write it: `25p`, or `23.98p, 24p or 25p (estimated)` when only
-    /// the group size is known.
+    /// The frame rate as people write it: `25p`, `29.97p or 30p` when the AAC count cannot
+    /// tell the two apart, or `23.98p, 24p or 25p (estimated)` when only the group size is
+    /// known.
     pub fn rate_text(&self) -> Option<String> {
         let rate = self.frame_rate?;
+        if let Some(twin) = self.frame_rate_twin {
+            let (lo, hi) = if twin.fps() < rate.fps() {
+                (twin, rate)
+            } else {
+                (rate, twin)
+            };
+            return Some(format!(
+                "{}p or {}p",
+                fps_text(lo.fps()),
+                fps_text(hi.fps())
+            ));
+        }
         if self.frame_rate_source == RateSource::GroupSize {
             let all: Vec<String> = self
                 .group_size_rates()
@@ -386,6 +408,7 @@ impl DatLayout {
         let rate = match (self.frame_rate, self.frame_rate_source) {
             (None, _) => "unknown frame rate".to_string(),
             (Some(_), RateSource::GroupSize) => self.rate_text().unwrap_or_default(),
+            (Some(_), _) if self.frame_rate_twin.is_some() => self.rate_text().unwrap_or_default(),
             (Some(r), _) => r.to_string(),
         };
         let gop = match self.long_gop {
@@ -544,21 +567,21 @@ pub fn analyze<R: ReadAt + ?Sized>(src: &R, index: &DatIndex, name: &str) -> Dat
     // Frame rate: frames per group against the PCM audio of one interval; else all video
     // frames against all AAC frames; else a guess from the group size at 0.5005 s.
     let measured = match pcm {
-        Some(p) => {
-            pcm_rate(frames_per_group, p, pcm_frame_bytes).map(|r| (r, RateSource::Pcm, 0.001))
-        }
+        Some(p) => pcm_rate(frames_per_group, p, pcm_frame_bytes)
+            .map(|r| (r, RateSource::Pcm, 0.001, None)),
         None if has(b"aac ") => aac_rate(index, frames_per_group, records.is_some())
-            .map(|(r, tol)| (r, RateSource::AacCount, tol)),
+            .map(|(r, tol, twin)| (r, RateSource::AacCount, tol, twin)),
         None => None,
     };
-    let (frame_rate, frame_rate_source, frame_rate_tolerance) = match measured {
-        Some((r, s, t)) => (Some(r), s, t),
+    let (frame_rate, frame_rate_source, frame_rate_tolerance, frame_rate_twin) = match measured {
+        Some((r, s, t, twin)) => (Some(r), s, t, twin),
         None if frames_per_group > 0 => (
             Some(FrameRate::from_fps(frames_per_group as f64 / 0.5005)),
             RateSource::GroupSize,
             0.001,
+            None,
         ),
-        None => (None, RateSource::GroupSize, 0.001),
+        None => (None, RateSource::GroupSize, 0.001, None),
     };
     let body_code = records.as_ref().map(|r| [r[1], r[2], r[3]]);
     let (codec, long_gop) = match first_video.and_then(|g| guess_codec(src, g)) {
@@ -576,6 +599,7 @@ pub fn analyze<R: ReadAt + ?Sized>(src: &R, index: &DatIndex, name: &str) -> Dat
         frame_rate,
         frame_rate_source,
         frame_rate_tolerance,
+        frame_rate_twin,
         body_code,
         body: body_code.and_then(body_name),
         codec,
@@ -602,6 +626,36 @@ pub fn nearest_canon_rate(fps: f64, tolerance: f64) -> Option<FrameRate> {
         })
         .filter(|r| (r.fps() - fps).abs() <= r.fps() * tolerance)
         .min_by(|a, b| (a.fps() - fps).abs().total_cmp(&(b.fps() - fps).abs()))
+}
+
+/// Picks the Canon rate for an AAC measurement of `fps`, which is off by at most `error`
+/// (relative). Returns the rate, and its twin (29.97p for 30p, 24p for 23.976p) when the
+/// measurement lies within `error` of both. Then 29.97p, 59.94p and 119.88p win over 30p, 60p
+/// and 120p, which Canon's EOS bodies do not record; between 23.976p and 24p, which an EOS R5
+/// records both, the nearer one wins.
+pub fn pick_aac_rate(
+    fps: f64,
+    error: f64,
+    tolerance: f64,
+) -> Option<(FrameRate, Option<FrameRate>)> {
+    let near = nearest_canon_rate(fps, tolerance)?;
+    let twin = CANON_RATES
+        .iter()
+        .map(|&(timescale, frame_duration)| FrameRate {
+            timescale,
+            frame_duration,
+        })
+        .find(|r| {
+            *r != near
+                && r.nominal() == near.nominal()
+                && (r.fps() - fps).abs() <= r.fps() * error
+                && (near.fps() - fps).abs() <= near.fps() * error
+        });
+    Some(match twin {
+        Some(t) if near.nominal() != 24 && t.frame_duration == 1001 => (t, Some(near)),
+        Some(t) => (near, Some(t)),
+        None => (near, None),
+    })
 }
 
 /// Measures the frame rate from the PCM sound of one interval: the frames per group against
@@ -631,7 +685,7 @@ pub fn aac_rate(
     index: &DatIndex,
     frames_per_group: u32,
     has_records: bool,
-) -> Option<(FrameRate, f64)> {
+) -> Option<(FrameRate, f64, Option<FrameRate>)> {
     if frames_per_group == 0 {
         return None;
     }
@@ -688,7 +742,8 @@ pub fn aac_rate(
     let seconds = aac as f64 * AAC_FRAME_SAMPLES / AUDIO_RATE as f64;
     let fps = video as f64 / seconds;
     let tolerance = (AAC_SLACK_PER_RUN * (runs as f64 + 1.0) / aac as f64).max(0.001);
-    nearest_canon_rate(fps, tolerance).map(|r| (r, tolerance))
+    let error = AAC_ROUNDING_PER_RUN * runs.max(1) as f64 / aac as f64;
+    pick_aac_rate(fps, error, tolerance).map(|(r, twin)| (r, tolerance, twin))
 }
 
 #[cfg(test)]
@@ -727,5 +782,45 @@ mod tests {
         assert_eq!((r.timescale, r.frame_duration), (25_000, 1000));
         assert!(r.matches(25.01));
         assert!(!r.matches(25.1));
+    }
+
+    /// A short 29.97p AAC recording counts out near 30.00 (a real EOS R5 clip cut at 90 %,
+    /// 9.4 s: 29.991). It was reported as 30p.
+    #[test]
+    fn aac_rate_twins() {
+        let rate = |ts, fd| FrameRate {
+            timescale: ts,
+            frame_duration: fd,
+        };
+        // 422 AAC frames in one run: off by up to 1/422 = 0.24 %.
+        let e = 1.0 / 422.0;
+        assert_eq!(
+            pick_aac_rate(29.991, e, 0.019),
+            Some((rate(30_000, 1001), Some(rate(30_000, 1000))))
+        );
+        // A real 10 s EOS R5 24.00p clip counted 24.009: 24p, 23.976p not ruled out.
+        assert_eq!(
+            pick_aac_rate(24.009, 1.0 / 492.0, 0.016),
+            Some((rate(24_000, 1000), Some(rate(24_000, 1001))))
+        );
+        // A long recording (100 s, 4,700 AAC frames) tells them apart.
+        let e = 1.0 / 4_700.0;
+        assert_eq!(
+            pick_aac_rate(30.0, e, 0.002),
+            Some((rate(30_000, 1000), None))
+        );
+        assert_eq!(
+            pick_aac_rate(29.975, e, 0.002),
+            Some((rate(30_000, 1001), None))
+        );
+        // 25p and 50p have no twin.
+        assert_eq!(
+            pick_aac_rate(25.018, 1.0 / 697.0, 0.011),
+            Some((rate(25_000, 1000), None))
+        );
+        assert_eq!(
+            pick_aac_rate(50.041, 1.0 / 607.0, 0.013),
+            Some((rate(50_000, 1000), None))
+        );
     }
 }

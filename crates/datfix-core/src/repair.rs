@@ -1665,6 +1665,7 @@ mod tests {
             frame_rate: None,
             frame_rate_source: crate::layout::RateSource::GroupSize,
             frame_rate_tolerance: 0.001,
+            frame_rate_twin: None,
             body_code: None,
             body: None,
             codec: None,

@@ -550,6 +550,7 @@ mod tests {
                 frame_rate: Some(crate::layout::FrameRate::from_fps(f as f64 / 0.5005)),
                 frame_rate_source: RateSource::GroupSize,
                 frame_rate_tolerance: 0.001,
+                frame_rate_twin: None,
                 body_code: None,
                 body: None,
                 codec: None,
