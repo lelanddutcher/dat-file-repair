@@ -1,6 +1,7 @@
 # DATfix — plan
 
-Status (2026-12-02): **M0–M5 done. v0.1.0 is public; v0.2.0 (new UI, updater) is being released.**
+Status (2026-12-05): **M0–M5 done. v0.2.1 is public** (issue #7 fixes: AAC frame rate, "Use this
+clip anyway", R5 FHD 25p/50p and 4K 50p built-in settings).
 
 - Released: repo public, [v0.1.0](https://github.com/lelanddutcher/dat-file-repair/releases/tag/v0.1.0)
   with a notarized macOS universal `.dmg`, Windows NSIS and MSI installers, and CLI archives.
