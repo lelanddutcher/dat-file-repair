@@ -72,11 +72,17 @@ passed. [Test results](docs/testing/corpus-results.md).
 | EOS R3 | HEVC 4K DCI 29.97p All-I, 4:2:2 10-bit, no audio | Verified | 10 real `.DAT` files, 0.13 to 31.9 GB. Also opened in QuickTime and DaVinci Resolve 21.2. |
 | EOS R3 | HEVC 4K DCI 59.94p All-I, 4:2:2 10-bit, stereo PCM | Verified | 1 real `.DAT` file, 0.77 GB |
 | EOS R5 Mark II | Other XF-HEVC S frame rates (for example 59.94p) | Expected | Not yet tested on a real `.DAT` |
-| EOS R5, R6, R6 Mark II | Modes with AAC audio | Expected | Not yet tested on a real `.DAT` |
+| EOS R5 | HEVC FHD 25p and 50p, 4K DCI 50p, All-I, 4:2:2 10-bit, stereo AAC | Verified on test files | 6 test `.DAT` files made from healthy R5 clips, full and cut. Built-in settings included. [Results](docs/testing/compatibility.md#eos-r5-with-aac-sound-25p-50p-and-2997p-2026-12-05) |
+| EOS R5 | H.264 FHD 25p All-I with AAC | Expected | Not yet tested on real H.264 recordings |
+| EOS R5, R6, R6 Mark II | Other modes with AAC audio | Expected | Not yet tested on a real `.DAT` |
 | EOS R6 Mark II | HEVC with PCM audio | Expected | Not yet tested on a real `.DAT` |
 | Cinema EOS C70, C80 | HEVC with AAC or PCM audio | Expected | Not yet tested on a real `.DAT` |
 | EOS R, EOS M50 Mark II | Any | Not supported | The camera writes no recovery index |
 | Any | Cinema RAW Light (`.CRM`) | Not supported | Different file structure |
+
+**Verified on test files** means the `.DAT` files were made from healthy clips of that mode: the
+clip's media behind the same header a camera writes, full and cut short. Every repair passed the
+same checks, and the repaired picture and sound are byte for byte the camera's own.
 
 **Expected** means the camera writes the same recovery data. We know the layout from healthy clips,
 but have not yet repaired a real `.DAT` from it. If you have one, please

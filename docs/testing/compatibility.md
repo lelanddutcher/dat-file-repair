@@ -26,6 +26,88 @@ neutral ids (`R3-01`, `R5-01`, `R5II-01`).
 - `refs/scripts/`: the read-only scan, check and proof scripts used here.
 - `out/compat/`: thumbnails, metadata dumps and decode logs for job 2.
 
+## EOS R5 with AAC sound: 25p, 50p and 29.97p (2026-12-05)
+
+Issue #7 is an EOS R5 recording at FHD 25p with AAC sound (a microphone was plugged in). DATfix
+0.1.0 read it as 23.976p and turned away the person's healthy 25p clips. The fix (PRs #17–#22)
+measures the frame rate from the AAC sound. This section checks the fix on real R5 recordings.
+
+### Method
+
+No real interrupted recording was available: the camera finalized every take. Instead, healthy
+clips from an EOS R5 (current firmware) were turned into honest test `.DAT` files. A `.DAT` is the
+clip's `mdat` payload behind a 16-byte placeholder (an `mdat` box of size 0 and an 8-byte `wide`
+box), which is what the camera writes before it adds the index. Each mode has a full `.DAT` and
+a copy cut at 90 % of its bytes, as a dying battery leaves it. All clips are HEVC 4:2:2 10-bit
+All-Intra with stereo AAC.
+
+Each `.DAT` was repaired three ways, with the `datfix` CLI from `main`:
+
+1. `--reference`: another clip of the same mode from the same card.
+2. No option: DATfix picks a clip from the `.DAT`'s folder itself, as in the issue.
+3. `--builtin`: the built-in settings only.
+
+Every output passed the four checks in `AGENTS.md`: the frame count equals the index, ffmpeg
+decodes the whole file with no errors, audio and video lengths agree within one frame, and the
+frames from the middle and the end look right. A fifth check compared each output with the
+camera's own clip: every video and audio packet is byte for byte the same (all packets for a full
+`.DAT`, the first ones for a cut one).
+
+The test clips show a plain wall, so looking at frames shows only that they decode cleanly, with
+no blocks or colour faults. The packet comparison is the stronger check.
+
+### Results
+
+| `.DAT` | Mode | Frames | Rate from `inspect` | `--reference` | Auto (folder) | `--builtin` |
+|---|---|---|---|---|---|---|
+| `R5PAL-01` | FHD 25p | 421 | 25.000p, measured from AAC | Pass | Pass | Pass |
+| `R5PAL-01-cut` | FHD 25p, cut | 378 | 25.000p, measured from AAC | Pass | Pass | Pass |
+| `R5PAL-02` | FHD 50p | 742 | 50.000p, measured from AAC | Pass | Pass | Pass |
+| `R5PAL-02-cut` | FHD 50p, cut | 667 | 50.000p, measured from AAC | Pass | Pass | Pass |
+| `R5PAL-03` | 4K DCI 50p, 3.2 GB | 1764 | 50.000p, measured from AAC | Pass | Pass | Pass |
+| `R5PAL-03-cut` | 4K DCI 50p, cut | 1587 | 50.000p, measured from AAC | Pass | Pass | Pass |
+| `R5NTSC-01` | FHD 29.97p | 311 | 29.97p or 30p (see below) | Pass | Pass | No built-in settings (expected) |
+| `R5NTSC-01-cut` | FHD 29.97p, cut | 282 | 29.97p or 30p (see below) | Pass | Pass | No built-in settings (expected) |
+
+- `--builtin` passes for the PAL modes with the three R5 profiles added in PR #23, harvested
+  from these clips. Before that PR it failed with "No built-in settings fit this recording".
+- The NTSC rows are a control. There is no built-in R5 FHD 29.97p profile, so `--builtin`
+  correctly says so.
+
+### The issue's folder
+
+A folder like the one in the issue: the cut 25p `.DAT`, two healthy 25p clips, one 50p clip, an
+exported copy of a 25p clip (`mp42` brand, no Canon metadata), and a copy of the `.DAT` renamed to
+`.MP4`.
+
+- With no option, DATfix skipped the exported copy ("It isn't an original file from a Canon
+  camera"), picked the smallest healthy 25p clip, and repaired the file. It passed every check.
+- With the 25p clips removed, every clip was turned away with a clear reason each: exported
+  copy, "an unfinished recording (.DAT), not a clip that plays", and "recorded at 50 frames per
+  second, but this .DAT was recorded at 25". The error was "None of your clips passed DATfix's
+  check" and offered "Use this clip anyway".
+
+### Faults found and fixed
+
+1. **A short 29.97p recording was reported as 30p** (PR #21). `R5NTSC-01-cut` (9.4 s) counted
+   29.991 fps, and the nearest rate, 30p, won. The time of day was worked out at 30p. Repairs
+   with a clip were not affected, because the clip's rate is used. The AAC count is off by less
+   than one AAC frame per run (0.2 to 0.5 of a frame on these files), which over 10 s cannot tell
+   29.97p from 30p. DATfix now says "29.97p or 30p" and works with 29.97p. Longer recordings
+   (100 s in the tests) are told apart.
+2. **"Use this clip anyway" with a clip from another mode blamed DATfix** (PR #22). Forcing the
+   50p clip onto the 25p `.DAT` said "DATfix can't read this recording yet … choosing another clip
+   will not help". It now says "Even used anyway, this clip does not fit" and asks for a clip from
+   the same mode.
+
+### Not covered
+
+- **H.264 FHD 25p All-I**, the mode in issue #7, is **not** tested on a real recording. All clips
+  here are HEVC. The H.264 path shares the rate measurement and the clip check, but its frame
+  layout is untested on real R5 H.264 data.
+- No real interrupted R5 recording with AAC sound: these `.DAT`s are made from finalized clips.
+- Editing apps (Resolve, Premiere) were not opened for this check.
+
 ## Results: editing apps
 
 "Original" is a camera original in the same mode, tested the same way, so differences are
