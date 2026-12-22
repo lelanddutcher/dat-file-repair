@@ -130,6 +130,7 @@ enum ProfilesAction {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    datfix_core::init();
     let json = cli.json;
     let result = match cli.command {
         Command::Inspect { dat } => run_inspect(&dat, json),

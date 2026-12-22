@@ -435,6 +435,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "canon-dat"
+version = "0.2.1"
+dependencies = [
+ "libc",
+ "memchr",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "cargo-platform"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -808,13 +821,10 @@ dependencies = [
 name = "datfix-core"
 version = "0.2.1"
 dependencies = [
- "libc",
- "memchr",
+ "canon-dat",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

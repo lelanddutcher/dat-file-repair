@@ -17,7 +17,8 @@ building `datfix`, the Canon `.DAT` repair core and CLI. Short notes, most usefu
 
 - Root `Cargo.toml` is a workspace only. It lists the members and shares the version,
   edition, license and dependency versions (`[workspace.package]`, `[workspace.dependencies]`).
-- `crates/datfix-core` is the library. All logic lives here.
+- `crates/canon-dat` is the repair engine, shared with FootageFix (`docs/dev/canon-dat.md`).
+- `crates/datfix-core` is DATfix's library: that engine plus the ffmpeg checks and the score.
 - `crates/datfix` is the CLI binary. It only parses arguments and prints. A GUI (Tauri) will be
   a third member that depends on the core, so keep the CLI thin.
 - Commit `Cargo.lock`. The workspace builds a binary, and the lock file makes builds repeatable.
@@ -62,7 +63,7 @@ Not used, on purpose:
 - Media never goes into git. Synthetic data covers the logic; real files cover reality.
 - Unit tests sit next to the code (`#[cfg(test)] mod tests`). They build tiny `repi` streams in
   memory: clean, padded, truncated, damaged header, misaligned samples.
-- Integration tests live in `crates/datfix-core/tests/`. Shared builders go in
+- Integration tests live in `crates/canon-dat/tests/`. Shared builders go in
   `tests/common/mod.rs` (a folder, so Cargo does not treat it as its own test).
 - Tests that need real media are gated on environment variables and return early when unset,
   so `cargo test` stays fast and green everywhere:
@@ -354,12 +355,12 @@ Notes from making the engine survive hostile input and hostile environments.
 - `cargo-fuzz` drives libFuzzer. It needs a nightly toolchain:
   `rustup toolchain install nightly --profile minimal` and `cargo install cargo-fuzz --locked`
   (about 2 minutes together). Stable builds never see it.
-- The fuzz crate lives in `crates/datfix-core/fuzz/` with its own `[workspace]`, so the main
+- The fuzz crate lives in `crates/canon-dat/fuzz/` with its own `[workspace]`, so the main
   workspace ignores it. Its `.gitignore` keeps `corpus/`, `artifacts/`, `logs/` and `target/`
   out of git. Seeds cut from real media stay on the media disk, never in git.
 - Run one target: `cargo +nightly fuzz run repi_walk fuzz/corpus/repi_walk <seed dir> --
   -max_total_time=900 -max_len=4194304 -rss_limit_mb=3072 -malloc_limit_mb=2048 -timeout=20`
-  from `crates/datfix-core`. `-malloc_limit_mb` turns a huge allocation into a reported crash
+  from `crates/canon-dat`. `-malloc_limit_mb` turns a huge allocation into a reported crash
   instead of a slow swap; `-timeout` turns a hang into one.
 - Reproduce a crash: `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/crash-<hash>`.
 - Fuzz builds keep debug assertions, so integer overflow panics. Release builds wrap

@@ -1,46 +1,26 @@
-//! `datfix-core` rebuilds a playable MP4 from an interrupted Canon `.DAT` recording.
+//! `datfix-core` is the engine of DATfix: the shared Canon engine ([`canon_dat`]), which
+//! rebuilds a playable MP4 from an interrupted Canon `.DAT` recording, plus the checks DATfix
+//! runs on a repaired file ([`ffmpeg`], [`verify`]).
 //!
-//! # Background
-//!
-//! A Canon camera streams media into a temporary `.DAT` file while it records. It writes the
-//! MP4 index (`moov`) only when recording stops. If the battery dies or the card errors, the
-//! index is never written and players cannot open the file.
-//!
-//! Canon cameras also write a small recovery index into the media stream itself: every group
-//! of samples starts with a `repi` header that lists the sample type and the exact size of each
-//! sample. This crate walks those headers ([`repi`]), takes the codec settings from a healthy
-//! clip recorded in the same mode ([`mp4::reference`]), and writes a new MP4 whose `mdat`
-//! payload is the `.DAT` bytes copied unchanged ([`repair`]).
-//!
-//! # Entry points
-//!
-//! - [`inspect::inspect`] summarizes a `.DAT` without a reference.
-//! - [`repair::repair`] writes a repaired MP4. It reports progress through a callback so a GUI
-//!   can show a progress bar.
-//! - [`repair::choose_reference`] picks a compatible reference from a folder.
-//! - [`carve::scan`] finds recordings in a raw card image (0-byte, deleted or missing `.DAT`).
-//!
-//! The input file is only ever opened for reading.
+//! Every module of [`canon_dat`] is available here under its own name, for example
+//! [`repair::repair`]. Programs call [`init`] once at start-up.
 
-pub mod carve;
-pub mod codec;
-pub mod error;
 pub mod ffmpeg;
-pub mod fourcc;
-pub mod hybrid;
-pub mod inspect;
-pub mod layout;
-pub mod mapping;
-pub mod mp4;
-pub mod profile;
-pub mod read_at;
-pub mod repair;
-pub mod repi;
-pub mod select;
-pub mod timeline;
-pub mod timing;
 pub mod verify;
-pub mod volume;
 
-pub use error::{Error, Reason, Result, UserMessage};
-pub use fourcc::FourCC;
+pub use canon_dat::{
+    Error, FourCC, Reason, Result, UserMessage, carve, codec, error, fourcc, host, hybrid, inspect,
+    layout, mapping, mp4, profile, read_at, repair, repi, select, timeline, timing, volume,
+};
+
+/// Connects the shared engine to DATfix: when several built-in profiles fit a recording, the
+/// engine decides with the ffmpeg that [`ffmpeg::find_ffmpeg`] finds (the bundled one
+/// included), not only with one on `PATH`. Call it once at start-up.
+pub fn init() {
+    let host = host::Host {
+        find_ffmpeg: ffmpeg::ffmpeg_path,
+        ..host::DATFIX
+    };
+    // Fails only when another app's name is in place, which DATfix never does.
+    let _ = host::set(host);
+}

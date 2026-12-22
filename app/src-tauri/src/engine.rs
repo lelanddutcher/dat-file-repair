@@ -385,6 +385,7 @@ pub fn capabilities() -> Capabilities {
 /// executable, where Tauri puts `externalBin` sidecars (`Contents/MacOS` in a macOS bundle, the
 /// install folder on Windows). Call once at start-up.
 pub fn use_bundled_tools() {
+    datfix_core::init();
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
@@ -875,7 +876,7 @@ pub fn find_reference(
             if checked > 0 {
                 // The person has clips; do not ask for one (issue #7).
                 err.title = "None of your clips passed DATfix's check".into();
-                err.link = Some(datfix_core::error::ISSUES_URL.to_string());
+                err.link = Some(datfix_core::host::get().issues_url.to_string());
                 err.use_anyway = candidates
                     .iter()
                     .find(|c| c.overridable)
@@ -1291,10 +1292,10 @@ pub fn map_error(e: CoreError) -> AppError {
     }
     let m = e.user_message();
     let link = match m.kind {
-        "layout_not_supported" => Some(datfix_core::error::LAYOUT_ISSUE_URL.to_string()),
+        "layout_not_supported" => Some(datfix_core::host::get().layout_issue_url.to_string()),
         // Clips were given and all turned away: the check may be wrong, so offer a report.
         "unsupported" | "no_reference_found" | "incompatible_reference" | "no_profile" => {
-            Some(datfix_core::error::ISSUES_URL.to_string())
+            Some(datfix_core::host::get().issues_url.to_string())
         }
         _ => None,
     };
