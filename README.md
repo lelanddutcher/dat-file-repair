@@ -278,6 +278,11 @@ rustup target add wasm32-unknown-unknown && cargo install trunk   # once, for th
 cd app && npm ci && npx tauri build                   # desktop app
 ```
 
+## Questions
+
+Ask in [Discussions](https://github.com/lelanddutcher/dat-file-repair/discussions). They are public, so do not post private
+file names or attach footage.
+
 ## Contributing
 
 The most useful thing you can send is a `.DAT` from a camera or mode that is not Verified, with
