@@ -353,6 +353,10 @@ pub fn check_reference_with<R: ReadAt + ?Sized>(
         Some(r) => layout.with_rate(r),
         None => layout.clone(),
     };
+    if let Some(rate) = layout.frame_rate {
+        let clip = (kind != RefKind::Profile).then_some(&reference);
+        notes.extend(hybrid::timecode_assumption(index, rate, clip));
+    }
     // A clip used anyway over a frame-rate or mode check: when its tracks then do not fit,
     // the clip is at fault, not the engine (it was told so and used anyway).
     let overridden = force && notes.iter().any(|n| n.starts_with(USED_ANYWAY));

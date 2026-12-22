@@ -778,6 +778,95 @@ fn aac_23_976p_still_works() {
     assert!(matches!(e, Error::Incompatible { .. }), "{e}");
 }
 
+/// `clip` with its timecode track removed (`None`) or its `tmcd` flags and timescale changed.
+fn with_timecode(clip: &Reference, tmcd: Option<(u32, u32)>) -> Reference {
+    let mut moov = clip.moov.clone();
+    let is_tmcd = |a: &datfix_core::mp4::atom::Atom| {
+        a.find(&[b"mdia", b"hdlr"])
+            .and_then(|h| h.payload())
+            .is_some_and(|p| p[8..12] == *b"tmcd")
+    };
+    match tmcd {
+        None => moov.children_mut().retain(|a| !is_tmcd(a)),
+        Some((flags, timescale)) => {
+            let trak = moov.children_mut().iter_mut().find(|a| is_tmcd(a)).unwrap();
+            for (path, at, value) in [
+                (&[b"mdia", b"minf", b"stbl", b"stsd"][..], 28, flags),
+                (&[b"mdia", b"mdhd"][..], 12, timescale),
+            ] {
+                let leaf = trak.find_mut(path).unwrap();
+                let mut p = leaf.payload().unwrap().to_vec();
+                p[at..at + 4].copy_from_slice(&value.to_be_bytes());
+                leaf.body = datfix_core::mp4::atom::Body::Leaf(p);
+            }
+        }
+    }
+    let mut out =
+        Reference::from_parts(&clip.path, clip.file_size, clip.ftyp.clone(), moov).unwrap();
+    out.repi_shapes = clip.repi_shapes.clone();
+    out
+}
+
+/// Drop-frame timecode does not exist at 23.976p. At 29.97p and 59.94p the clip's timecode
+/// says the mode; without one the report says it is assumed.
+#[test]
+fn rebuilt_timecode_mode() {
+    use datfix_core::mp4::synth::drop_frame_of;
+    // (rate, clip's timecode: flags and timescale; expected drop-frame, reported as assumed)
+    let ntsc = |ts: u32| (ts, 1001u32);
+    let cases = [
+        (ntsc(24_000), 12, None, false, false),
+        (ntsc(24_000), 12, Some((3, 60_000)), false, false),
+        ((25_000, 1000), 12, None, false, false),
+        (ntsc(30_000), 15, None, true, true),
+        (ntsc(60_000), 30, None, true, true),
+        // A clip whose timecode runs at another rate still says the mode.
+        (ntsc(60_000), 30, Some((2, 30_000)), false, false),
+        (ntsc(60_000), 30, Some((3, 30_000)), true, false),
+        // A timecode track that fits is copied as it is.
+        (ntsc(60_000), 30, Some((2, 60_000)), false, false),
+        (ntsc(60_000), 30, Some((3, 60_000)), true, false),
+    ];
+    for (n, ((ts, delta), f, tmcd, drop, assumed)) in cases.into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        let dat = common::canon_dat(40, f, ts as u64, delta as u64, true);
+        let dat_path = dir.path().join("clip.DAT");
+        write(&dat_path, &dat);
+        let ref_path = dir.path().join("ref.MP4");
+        let payload = common::canon_dat(4, f, ts as u64, delta as u64, true);
+        write(
+            &ref_path,
+            &common::reference_rate(0, &payload[16..], ts, delta),
+        );
+        let clip = with_timecode(&Reference::open(&ref_path).unwrap(), tmcd);
+        let index = datfix_core::repi::walk(&dat[..], &mut |_| true).unwrap();
+        let plan = datfix_core::repair::plan_repair(
+            &dat_path,
+            &dat[..],
+            &index,
+            &ReferenceSource::Auto,
+            Some(&clip),
+            None,
+            &RepairOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        let modes: Vec<bool> = plan
+            .reference
+            .moov
+            .children()
+            .iter()
+            .filter_map(drop_frame_of)
+            .collect();
+        assert_eq!(modes, [drop], "case {n}");
+        let noted = plan
+            .notes
+            .iter()
+            .any(|s| s.contains("timecode mode is assumed"));
+        assert_eq!(noted, assumed, "case {n}: {:?}", plan.notes);
+    }
+}
+
 #[test]
 fn aac_too_short_to_measure_takes_the_clip_rate() {
     use datfix_core::layout::RateSource;

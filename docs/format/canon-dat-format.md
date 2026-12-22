@@ -67,6 +67,12 @@ The samples follow the header. Section 5 gives the exact spacing rules.
 | `aac ` | AAC frames (note trailing space) | `mp4a` | per-sample table |
 | `tdmt` | Canon per-frame metadata | `cndm` (handler `meta`) | fixed 717 (R5 II), 1476/1484 (C80) |
 
+**Timecode mode.** A `tmcd` sample is a plain frame count. The `.DAT` does not say whether the
+camera shows it as drop-frame; only a finished clip's `tmcd` sample entry does (flag bit 0;
+bit 1 is "24 hours"). Drop-frame exists at 29.97, 59.94 and 119.88 fps, never at 23.976 fps or at
+whole rates. A repair copies the flag from the healthy clip. Without a clip that has timecode it
+assumes drop-frame at the three rates above, and the report says so.
+
 No other type appears in the corpus or in the healthy files we walked.
 
 ## 4. Body families
