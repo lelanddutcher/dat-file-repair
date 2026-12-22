@@ -296,17 +296,27 @@ pub fn parse_chunk_offsets(atom: &Atom) -> Result<Vec<u64>, String> {
 /// -20, ...), and ffmpeg reads them as signed too. An unsigned read turns -20 into 4.29e9 and
 /// puts that B-frame's display time at the end of the clip.
 pub fn parse_ctts(payload: &[u8]) -> Result<Vec<i64>, String> {
+    let all = parse_ctts_first(payload, MAX_EXPANDED_SAMPLES as usize + 1)?;
+    if all.len() as u64 > MAX_EXPANDED_SAMPLES {
+        return Err("ctts describes implausibly many samples".into());
+    }
+    Ok(all)
+}
+
+/// [`parse_ctts`] for the first `most` samples: a track has no use for more offsets than it has
+/// samples, and 8 bytes of a damaged table can claim millions.
+pub fn parse_ctts_first(payload: &[u8], most: usize) -> Result<Vec<i64>, String> {
     let mut r = ByteReader::new(payload);
     r.skip(4)?; // version + flags
     let n = r.u32()? as usize;
     let mut out = Vec::new();
     for _ in 0..n {
-        let count = r.u32()?;
-        if out.len() as u64 + count as u64 > MAX_EXPANDED_SAMPLES {
-            return Err("ctts describes implausibly many samples".into());
+        if out.len() >= most {
+            break;
         }
+        let count = (r.u32()? as usize).min(most - out.len());
         let off = r.u32()? as i32 as i64;
-        out.extend(std::iter::repeat_n(off, count as usize));
+        out.extend(std::iter::repeat_n(off, count));
     }
     Ok(out)
 }
@@ -485,6 +495,18 @@ mod tests {
         let a = build_ctts(&offs);
         let back = parse_ctts(a.payload().unwrap()).unwrap();
         assert_eq!(back, offs.iter().map(|&o| o as i64).collect::<Vec<_>>());
+    }
+
+    /// Found by fuzzing: 8 bytes of a table claimed 32 million offsets and got the memory.
+    #[test]
+    fn ctts_offsets_past_the_last_sample_are_not_read() {
+        let mut p = vec![0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 9];
+        p.extend([0x03, 0xff, 0xff, 0xff, 0, 0, 0, 7]);
+        assert_eq!(parse_ctts_first(&p, 4).unwrap(), vec![9, 9, 7, 7]);
+        assert_eq!(parse_ctts_first(&p, 0).unwrap(), Vec::<i64>::new());
+        p[16] = 0xff; // more than any file holds
+        assert!(parse_ctts(&p).is_err());
+        assert_eq!(parse_ctts_first(&p, 3).unwrap().len(), 3);
     }
 
     #[test]
