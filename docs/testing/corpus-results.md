@@ -198,7 +198,7 @@ alignment on 5 samples instead of checking up to 128.
 
 ### 6.1 Fuzzing
 
-Four `cargo-fuzz` targets in `crates/datfix-core/fuzz` (nightly):
+Four `cargo-fuzz` targets in `crates/canon-dat/fuzz` (nightly):
 
 | Target | Input | Code covered |
 |---|---|---|
@@ -229,7 +229,7 @@ Round 2 ran on the final code: **zero crashes, zero timeouts, zero out-of-memory
 
 ### 6.2 Malformed and unusual input
 
-Each case has a test in `crates/datfix-core/tests/edge_cases.rs` and a plain message:
+Each case has a test in `crates/canon-dat/tests/edge_cases.rs` and a plain message:
 
 | Case | Result |
 |---|---|

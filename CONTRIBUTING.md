@@ -19,7 +19,8 @@ We use samples only to test DATfix. We never commit media to the repository.
 
 ### Layout
 
-- `crates/datfix-core`: the repair engine (Rust library).
+- `crates/canon-dat`: the repair engine (Rust library), shared with FootageFix. See `docs/dev/canon-dat.md`.
+- `crates/datfix-core`: DATfix's library: the engine plus the checks of a repaired file.
 - `crates/datfix`: the `datfix` command-line tool.
 - `app/`: the desktop app (Tauri: Rust backend, TypeScript front end).
 - `docs/format/`: the Canon `.DAT` format and card scanning. Read these before you change the engine.
@@ -46,7 +47,7 @@ with a sibling project and copied in by `scripts/sync-ui-shell.sh`; do not edit 
 CI runs the first three on macOS, Windows and Linux.
 
 Tests on real recordings are skipped unless you set `DATFIX_CORPUS` to a folder of `.DAT` files
-and their reference clips. See the comment at the top of `crates/datfix-core/tests/corpus.rs`.
+and their reference clips. See the comment at the top of `crates/canon-dat/tests/corpus.rs`.
 
 ### Rules
 
