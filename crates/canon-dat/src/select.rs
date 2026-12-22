@@ -933,6 +933,19 @@ pub fn ffmpeg_check<R: ReadAt + ?Sized>(
     Some(ffmpeg_check_with(&ffmpeg, src, c))
 }
 
+/// A new folder in the system's temporary folder, closed to other users (mode 700 on Unix).
+fn private_scratch_dir() -> std::io::Result<tempfile::TempDir> {
+    let prefix = format!("{}-probe-", host::get().slug);
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(&prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir()
+}
+
 fn ffmpeg_check_with<R: ReadAt + ?Sized>(
     ffmpeg: &Path,
     src: &R,
@@ -959,13 +972,10 @@ fn ffmpeg_check_with<R: ReadAt + ?Sized>(
     let payload_start = c.reference.ftyp.len() as u64 + probe.encoded_len() + 16;
     let delta = payload_start as i64 - copy_start as i64;
     let (moov, _) = writer::build_moov(&c.reference, &outputs, delta, 0)?;
-    let tmp = std::env::temp_dir().join(format!(
-        "{}-probe-{}-{}.mp4",
-        host::get().slug,
-        std::process::id(),
-        copy_start
-    ));
-    let _ = std::fs::remove_file(&tmp);
+    // The file holds real pictures: keep it in a folder that only this user can open. The folder
+    // and the file go away when `dir` is dropped, on errors too.
+    let dir = private_scratch_dir().map_err(|e| format!("cannot create a scratch folder: {e}"))?;
+    let tmp = dir.path().join("probe.mp4");
     writer::write_file(
         &tmp,
         &c.reference.ftyp,
@@ -982,12 +992,27 @@ fn ffmpeg_check_with<R: ReadAt + ?Sized>(
         .arg(&tmp)
         .args(["-f", "null", "-"])
         .output();
-    let _ = std::fs::remove_file(&tmp);
     let out = out.map_err(|e| format!("cannot run ffmpeg: {e}"))?;
     let err = String::from_utf8_lossy(&out.stderr);
     if out.status.success() && err.trim().is_empty() {
         Ok(())
     } else {
         Err(err.lines().next().unwrap_or("ffmpeg failed").to_string())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod scratch_tests {
+    use super::private_scratch_dir;
+
+    #[test]
+    fn the_scratch_folder_is_closed_to_other_users_and_goes_away() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_scratch_dir().unwrap();
+        let path = dir.path().to_path_buf();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        drop(dir);
+        assert!(!path.exists());
     }
 }
