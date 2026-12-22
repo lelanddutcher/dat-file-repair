@@ -129,6 +129,40 @@ fn aac_template<R: ReadAt + ?Sized>(
     ))
 }
 
+/// The note for a repair whose timecode mode (drop-frame or non-drop) is assumed, not known.
+///
+/// Canon's timecode samples are plain frame counts; only the finished clip's `tmcd` track says
+/// how the camera displays them. At 29.97, 59.94 and 119.88 fps both modes exist. `clip` is the
+/// person's own healthy clip, `None` for the built-in settings (another camera's setting).
+/// `None` when the recording has no timecode, its rate has no drop-frame, or the clip says.
+pub fn timecode_assumption(
+    index: &DatIndex,
+    rate: FrameRate,
+    clip: Option<&Reference>,
+) -> Option<String> {
+    let has_timecode = index
+        .groups
+        .iter()
+        .any(|g| g.kind.0 == *b"tmcd" && g.complete > 0);
+    if !has_timecode || !synth::can_drop_frame(rate) {
+        return None;
+    }
+    let told = clip.is_some_and(|c| {
+        c.tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Timecode)
+            .any(|t| synth::drop_frame_of(c.trak(t)).is_some())
+    });
+    (!told).then(|| {
+        format!(
+            "the timecode mode is assumed to be drop-frame ({}p): only a healthy clip with \
+             timecode from the same camera shows it. If the camera was set to non-drop, the \
+             timecode shown for this file runs ahead by 3.6 seconds for each hour it counts",
+            crate::layout::fps_text(rate.fps())
+        )
+    })
+}
+
 /// Builds a hybrid reference for `index` from `base`'s video track. `subject` names the
 /// source in the plain sentences, for example `your reference clip`.
 pub fn assemble<R: ReadAt + ?Sized>(
@@ -219,7 +253,13 @@ pub fn assemble<R: ReadAt + ?Sized>(
                 reused.push("timecode track".into());
             }
             other => {
-                traks.push(synth::tmcd_trak(next, rate, per_chunk));
+                // The clip's drop-frame flag still holds at another rate. Without one, NTSC
+                // timecode is written as drop-frame, the way the known Canon clips have it;
+                // the caller reports that as assumed ([`timecode_assumption`]).
+                let drop = other
+                    .and_then(|t| synth::drop_frame_of(base.trak(t)))
+                    .unwrap_or(true);
+                traks.push(synth::tmcd_trak(next, rate, drop, per_chunk));
                 synthesized.push(format!("tmcd timecode ({rate})"));
                 rebuilt.push(format!(
                     "Timecode settings were rebuilt because {subject} {}.",

@@ -9,7 +9,7 @@
 //! |---|---|---|
 //! | 16-bit stereo PCM (CAEP) | `twos`, version 0, 2 ch, 16 bit, 48 kHz | `stsz` fixed 4, 24024 samples per chunk |
 //! | 24-bit mono PCM (XFVC) | `ipcm` + `pcmC` (big-endian, 24 bit) | `stsz` fixed 3, one track per channel |
-//! | timecode | `tmcd`, flags 3 (drop frame, 24 h), timescale/frame duration of the video | one 4-byte sample per frame |
+//! | timecode | `tmcd`, flags 2 (24 h) or 3 (24 h, drop frame), timescale/frame duration of the video | one 4-byte sample per frame |
 //! | Canon metadata | `cndm` (16-byte entry), handler `meta`, `tref cdsc` to the video | one sample per frame |
 //!
 //! Every template has a minimal sample table so it parses like a real track; the writer
@@ -293,12 +293,42 @@ pub fn aac_trak(track_id: u32, channels: u16, sample_rate: u32, bitrate: u32) ->
     ))
 }
 
-/// The `tmcd` sample entry for a frame rate.
-pub fn tmcd_entry(rate: FrameRate) -> Vec<u8> {
-    let ntsc = rate.frame_duration == 1001;
+/// `tmcd` flag: the timecode skips frame numbers to keep step with the clock.
+const TMCD_DROP_FRAME: u32 = 1;
+/// `tmcd` flag: the timecode wraps at 24 hours.
+const TMCD_24_HOURS: u32 = 2;
+
+/// True when timecode at this rate can be drop-frame: 29.97, 59.94 and 119.88 fps only.
+/// Drop-frame skips numbers so that a count of 30 (60, 120) per second keeps clock time.
+/// SMPTE 12M defines no such count for 23.976 fps, and whole rates (24, 25, 30, 50) need none.
+pub fn can_drop_frame(rate: FrameRate) -> bool {
+    rate.frame_duration == 1001 && rate.nominal() % 30 == 0
+}
+
+/// Reads the drop-frame flag of a timecode `trak`. `None` when it has no `tmcd` sample entry.
+pub fn drop_frame_of(trak: &Atom) -> Option<bool> {
+    let stsd = trak
+        .find(&[b"mdia", b"minf", b"stbl", b"stsd"])?
+        .payload()?;
+    // Version/flags and entry count (8), then the entry: size, type (8), 6 reserved bytes and
+    // the data reference (8), 4 reserved bytes, flags.
+    if stsd.get(12..16)? != b"tmcd" {
+        return None;
+    }
+    let flags = u32::from_be_bytes(stsd.get(28..32)?.try_into().ok()?);
+    Some(flags & TMCD_DROP_FRAME != 0)
+}
+
+/// The `tmcd` sample entry for a frame rate. `drop_frame` is ignored at a rate that has no
+/// drop-frame timecode ([`can_drop_frame`]).
+pub fn tmcd_entry(rate: FrameRate, drop_frame: bool) -> Vec<u8> {
+    let mut flags = TMCD_24_HOURS;
+    if drop_frame && can_drop_frame(rate) {
+        flags |= TMCD_DROP_FRAME;
+    }
     let mut body = Vec::new();
     body.put_u32(0); // reserved
-    body.put_u32(if ntsc { 3 } else { 2 }); // drop frame (NTSC), 24-hour maximum
+    body.put_u32(flags);
     body.put_u32(rate.timescale);
     body.put_u32(rate.frame_duration);
     body.push(rate.nominal() as u8);
@@ -309,13 +339,18 @@ pub fn tmcd_entry(rate: FrameRate) -> Vec<u8> {
 }
 
 /// A timecode track: one 4-byte frame counter per video frame.
-pub fn tmcd_trak(track_id: u32, rate: FrameRate, per_chunk: u32) -> Atom {
+pub fn tmcd_trak(track_id: u32, rate: FrameRate, drop_frame: bool, per_chunk: u32) -> Atom {
     let minf = Atom::container(
         b"minf",
         vec![
             Atom::leaf(b"nmhd", full(0, 0)),
             dinf(),
-            stbl(tmcd_entry(rate), rate.frame_duration, 4, per_chunk),
+            stbl(
+                tmcd_entry(rate, drop_frame),
+                rate.frame_duration,
+                4,
+                per_chunk,
+            ),
         ],
     );
     Atom::container(
@@ -440,11 +475,11 @@ mod tests {
             frame_duration: 1001,
         };
         assert_eq!(
-            tmcd_entry(r(60_000)),
+            tmcd_entry(r(60_000), true),
             hex("00000022746d6364000000000000000100000000000000030000ea60000003e93c00")
         );
         assert_eq!(
-            tmcd_entry(r(120_000)),
+            tmcd_entry(r(120_000), true),
             hex("00000022746d6364000000000000000100000000000000030001d4c0000003e97800")
         );
         assert_eq!(
@@ -457,6 +492,33 @@ mod tests {
             &hex("0000000000000000736f756e00000000000000000000000000")[..]
         );
         assert_eq!(mdhd(48_000).payload().unwrap().len(), 24);
+    }
+
+    #[test]
+    fn drop_frame_only_where_it_exists() {
+        let cases = [
+            (24_000, 1001, false), // 23.976 never uses drop-frame
+            (24_000, 1000, false),
+            (25_000, 1000, false),
+            (30_000, 1000, false),
+            (30_000, 1001, true),
+            (50_000, 1000, false),
+            (60_000, 1001, true),
+            (120_000, 1001, true),
+        ];
+        for (timescale, frame_duration, allowed) in cases {
+            let rate = FrameRate {
+                timescale,
+                frame_duration,
+            };
+            assert_eq!(can_drop_frame(rate), allowed, "{rate}");
+            for asked in [true, false] {
+                let trak = tmcd_trak(4, rate, asked, 12);
+                assert_eq!(drop_frame_of(&trak), Some(asked && allowed), "{rate}");
+            }
+        }
+        // Not a timecode track.
+        assert_eq!(drop_frame_of(&pcm_trak(2, PcmKind::Twos)), None);
     }
 
     #[test]
