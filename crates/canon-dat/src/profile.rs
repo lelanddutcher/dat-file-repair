@@ -150,6 +150,9 @@ fn from_hex(s: &str) -> Result<Vec<u8>, String> {
     if s.len() % 2 != 0 {
         return Err("odd hex length".into());
     }
+    if !s.is_ascii() {
+        return Err("not hex".into());
+    }
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.to_string()))
@@ -481,6 +484,15 @@ pub fn collect_mp4s(path: &Path, depth: u32, out: &mut Vec<PathBuf>) -> std::io:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by fuzzing: a character of two bytes in a profile's hex text was cut in half, and
+    /// the program stopped.
+    #[test]
+    fn text_that_is_not_hex_is_an_error() {
+        assert!(from_hex("a\u{51a}b").is_err());
+        assert!(from_hex("zz").is_err());
+        assert_eq!(from_hex("00ff"), Ok(vec![0, 255]));
+    }
 
     #[test]
     fn bank_parses_and_turns_into_references() {

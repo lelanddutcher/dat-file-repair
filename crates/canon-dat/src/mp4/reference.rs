@@ -313,6 +313,13 @@ impl Reference {
             .trak(track)
             .find(&[b"mdia", b"minf", b"stbl"])
             .ok_or("track has no sample table")?;
+        // A built-in profile has no file (size 0) and no hostile bytes.
+        if self.file_size > 0 {
+            if let Some(p) = stbl.child(b"stsz").and_then(Atom::payload) {
+                let (fixed, count, _) = tables::parse_stsz(p)?;
+                tables::check_fixed_count(fixed, count, self.file_size)?;
+            }
+        }
         tables::sample_locations(stbl)
     }
 }

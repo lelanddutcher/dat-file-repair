@@ -362,6 +362,8 @@ Notes from making the engine survive hostile input and hostile environments.
   -max_total_time=900 -max_len=4194304 -rss_limit_mb=3072 -malloc_limit_mb=2048 -timeout=20`
   from `crates/canon-dat`. `-malloc_limit_mb` turns a huge allocation into a reported crash
   instead of a slow swap; `-timeout` turns a hang into one.
+- GitHub runs the targets from synthetic seeds: one minute each on a pull request that changes the
+  engine, 20 minutes each every Monday (`.github/workflows/fuzz.yml`).
 - Reproduce a crash: `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/crash-<hash>`.
 - Fuzz builds keep debug assertions, so integer overflow panics. Release builds wrap
   silently, which hides the bug and produces garbage. Fuzz or test in debug to catch them.
