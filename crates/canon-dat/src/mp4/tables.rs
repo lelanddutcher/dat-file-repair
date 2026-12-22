@@ -341,6 +341,55 @@ pub fn parse_elst_first_media_time(payload: &[u8]) -> Result<Option<i64>, String
     Ok(None)
 }
 
+/// Checks the sample count of a table whose samples all have the size `fixed` (PCM). Such a table
+/// takes 12 bytes whatever it claims, so a damaged count would cost gigabytes of memory. A cut
+/// file may list far more samples than it holds: a thousand times is allowed.
+pub fn check_fixed_count(fixed: u32, count: u32, file_size: u64) -> Result<(), String> {
+    let most = (file_size / fixed.max(1) as u64)
+        .saturating_mul(1000)
+        .max(1 << 20);
+    if fixed > 0 && count as u64 > most {
+        return Err("stsz describes more samples than the file can hold".into());
+    }
+    Ok(())
+}
+
+/// Finds the `stsc` entry of each chunk, for chunk numbers that go up. The entry is the last one
+/// whose first chunk is not after the chunk. Searching the list again for every chunk took time
+/// in proportion to chunks times entries, both of which come from the file.
+pub struct ChunkEntries<'a> {
+    stsc: &'a [(u32, u32, u32)],
+    /// Entry numbers by first chunk.
+    order: Vec<usize>,
+    next: usize,
+    current: Option<usize>,
+}
+
+impl<'a> ChunkEntries<'a> {
+    pub fn new(stsc: &'a [(u32, u32, u32)]) -> Self {
+        let mut order: Vec<usize> = (0..stsc.len()).collect();
+        order.sort_by_key(|&i| stsc[i].0);
+        ChunkEntries {
+            stsc,
+            order,
+            next: 0,
+            current: None,
+        }
+    }
+
+    /// The entry (first chunk, samples per chunk, description) of `chunk`, counted from 1.
+    pub fn of(&mut self, chunk: u32) -> Option<(u32, u32, u32)> {
+        while let Some(&i) = self.order.get(self.next) {
+            if self.stsc[i].0 > chunk {
+                break;
+            }
+            self.current = self.current.max(Some(i));
+            self.next += 1;
+        }
+        self.current.map(|i| self.stsc[i])
+    }
+}
+
 /// Absolute `(offset, size)` of every sample described by a sample table.
 pub fn sample_locations(stbl: &Atom) -> Result<Vec<(u64, u32)>, String> {
     let stsz = stbl
@@ -368,13 +417,11 @@ pub fn sample_locations(stbl: &Atom) -> Result<Vec<(u64, u32)>, String> {
     }
     // `count` comes from the file: grow the list as samples are found instead of trusting it.
     let mut out = Vec::with_capacity((count as usize).min(1 << 20));
+    let mut entries = ChunkEntries::new(&stsc);
     for (ci, &chunk_off) in chunks.iter().enumerate() {
         let chunk_no = ci as u32 + 1;
-        // The last stsc entry whose first_chunk <= this chunk applies.
-        let spc = stsc
-            .iter()
-            .rev()
-            .find(|e| e.0 <= chunk_no)
+        let spc = entries
+            .of(chunk_no)
             .map(|e| e.1)
             .ok_or("stsc does not cover the first chunk")?;
         let mut off = chunk_off;
@@ -403,6 +450,33 @@ mod tests {
             parse_stsc(a.payload().unwrap()).unwrap(),
             vec![(1, 60, 1), (4, 12, 1)]
         );
+    }
+
+    #[test]
+    fn chunk_entries_agree_with_a_plain_search() {
+        for stsc in [
+            vec![(1, 60, 1), (4, 12, 1), (9, 5, 1)],
+            vec![(4, 12, 1), (1, 60, 1), (4, 3, 2), (2, 9, 1)], // damaged: not in order
+            vec![(3, 1, 1)],
+            vec![],
+        ] {
+            let mut entries = ChunkEntries::new(&stsc);
+            for chunk in 1..12 {
+                let plain = stsc.iter().rev().find(|e| e.0 <= chunk).copied();
+                assert_eq!(entries.of(chunk), plain, "chunk {chunk} of {stsc:?}");
+            }
+        }
+    }
+
+    /// Found by fuzzing: 3 KB of index claimed millions of PCM samples and got the memory.
+    #[test]
+    fn a_fixed_size_count_must_fit_the_file() {
+        assert!(check_fixed_count(4, 50_000_000, 3_000).is_err());
+        assert!(check_fixed_count(4, 500_000, 3_000).is_ok());
+        // An hour of 48 kHz sound in a file cut to one percent.
+        assert!(check_fixed_count(4, 172_800_000, 7_000_000).is_ok());
+        // Sizes that vary are listed one by one.
+        assert!(check_fixed_count(0, u32::MAX, 0).is_ok());
     }
 
     #[test]

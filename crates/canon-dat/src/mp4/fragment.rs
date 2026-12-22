@@ -30,7 +30,8 @@ const S_SIZE: u32 = 0x200;
 const S_FLAGS: u32 = 0x400;
 const S_CTO: u32 = 0x800;
 
-/// Most samples one `trun` may list (a hostile count must not allocate gigabytes).
+/// Most samples the runs of one `moof` may list together (a hostile count must not allocate
+/// gigabytes).
 const MAX_RUN: u32 = 1 << 22;
 
 /// One sample of a `trun`.
@@ -107,6 +108,7 @@ fn children(p: &[u8]) -> Vec<(&[u8; 4], &[u8])> {
 /// Parses the payload of a `moof` box (its 8-byte header left out).
 pub fn parse_moof(payload: &[u8], defaults: &TrackDefaults) -> Result<Vec<TrackFragment>, String> {
     let mut out = Vec::new();
+    let mut room = MAX_RUN;
     for (kind, body) in children(payload) {
         if kind != b"traf" {
             continue;
@@ -148,26 +150,28 @@ pub fn parse_moof(payload: &[u8], defaults: &TrackDefaults) -> Result<Vec<TrackF
         let dd = tf.default_duration.or(trex.map(|d| d.1)).unwrap_or(0);
         let ds = tf.default_size.or(trex.map(|d| d.2)).unwrap_or(0);
         for b in runs {
-            tf.runs.push(parse_trun(b, dd, ds)?);
+            let run = parse_trun(b, dd, ds, room)?;
+            room -= run.samples.len() as u32;
+            tf.runs.push(run);
         }
         out.push(tf);
     }
     Ok(out)
 }
 
-fn parse_trun(b: &[u8], dd: u32, ds: u32) -> Result<Run, String> {
+fn parse_trun(b: &[u8], dd: u32, ds: u32, room: u32) -> Result<Run, String> {
     let mut r = ByteReader::new(b);
     let vf = r.u32()?;
     let flags = vf & 0xff_ffff;
     let count = r.u32()?;
     // Each sample takes 4 bytes per field the flags list. A run whose samples all use the
     // defaults (iPhones write one for a metadata track) lists none, and its count is bounded
-    // only by MAX_RUN.
+    // only by `room`.
     let per_sample = 4 * [S_DURATION, S_SIZE, S_FLAGS, S_CTO]
         .iter()
         .filter(|&&f| flags & f != 0)
         .count();
-    if count > MAX_RUN || count as usize * per_sample > b.len() {
+    if count > room || count as usize * per_sample > b.len() {
         return Err("trun lists implausibly many samples".into());
     }
     let mut run = Run {
@@ -877,7 +881,7 @@ mod default_run_tests {
         b.extend_from_slice(&DATA_OFFSET.to_be_bytes());
         b.extend_from_slice(&600u32.to_be_bytes());
         b.extend_from_slice(&64i32.to_be_bytes());
-        let run = parse_trun(&b, 20, 8).unwrap();
+        let run = parse_trun(&b, 20, 8, MAX_RUN).unwrap();
         assert_eq!(run.samples.len(), 600);
         assert_eq!(run.samples[0].duration, 20);
         // With a per-sample size the bytes must be there.
@@ -885,6 +889,6 @@ mod default_run_tests {
         b.extend_from_slice(&(DATA_OFFSET | S_SIZE).to_be_bytes());
         b.extend_from_slice(&600u32.to_be_bytes());
         b.extend_from_slice(&64i32.to_be_bytes());
-        assert!(parse_trun(&b, 20, 8).is_err());
+        assert!(parse_trun(&b, 20, 8, MAX_RUN).is_err());
     }
 }
