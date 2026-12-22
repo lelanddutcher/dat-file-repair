@@ -352,19 +352,26 @@ pub fn plan_trim(
     let mdat_payload = mdat.offset + mdat.header_len;
     // Where each sample of each run lies, and whether it is inside the file.
     let mut keep: Vec<Vec<usize>> = Vec::new();
+    // Where the data of each run starts.
+    let mut starts: Vec<Vec<u64>> = Vec::new();
     let mut ends: Vec<(u32, u64)> = Vec::new(); // (track, decode end of kept samples, ticks)
     let mut prior_end_data = mdat_payload;
     for tf in &trafs {
         let base = tf.base_offset.unwrap_or(moof.offset);
         let mut per_run = Vec::new();
+        let mut run_starts = Vec::new();
         let mut t = tf.decode_time.unwrap_or(0);
         let mut pos = prior_end_data;
-        for run in &tf.runs {
+        for (ri, run) in tf.runs.iter().enumerate() {
+            // Without an offset, the first run starts at the base and each later one where the
+            // run before it ends.
+            let own_base = tf.base_offset.is_some() || tf.tfhd_flags & DEFAULT_BASE_IS_MOOF != 0;
             if let Some(o) = run.data_offset {
                 pos = base.saturating_add_signed(o as i64);
-            } else if tf.base_offset.is_some() || tf.tfhd_flags & DEFAULT_BASE_IS_MOOF != 0 {
+            } else if ri == 0 && own_base {
                 pos = base;
             }
+            run_starts.push(pos);
             let mut n = 0;
             for s in &run.samples {
                 if pos.saturating_add(s.size as u64) > file_size {
@@ -389,6 +396,7 @@ pub fn plan_trim(
         prior_end_data = pos;
         ends.push((tf.track_id, t));
         keep.push(per_run);
+        starts.push(run_starts);
     }
     // Other tracks end with the video (in seconds).
     if let Some((vid, vts)) = video {
@@ -438,20 +446,11 @@ pub fn plan_trim(
     // The kept samples' data: up to the end of the last kept sample of any track.
     let mut data_end = mdat_payload;
     for (ti, tf) in trafs.iter().enumerate() {
-        let base = tf.base_offset.unwrap_or(moof.offset);
-        let mut pos = mdat_payload;
         for (ri, run) in tf.runs.iter().enumerate() {
-            if let Some(o) = run.data_offset {
-                pos = base.saturating_add_signed(o as i64);
-            }
-            for s in &run.samples[..keep[ti][ri]] {
-                pos = pos.saturating_add(s.size as u64);
-            }
-            if keep[ti][ri] > 0 {
-                data_end = data_end.max(pos);
-            }
-            for s in &run.samples[keep[ti][ri]..] {
-                pos = pos.saturating_add(s.size as u64);
+            let kept = &run.samples[..keep[ti][ri]];
+            if !kept.is_empty() {
+                let bytes: u64 = kept.iter().map(|s| s.size as u64).sum();
+                data_end = data_end.max(starts[ti][ri] + bytes);
             }
         }
     }
@@ -547,10 +546,14 @@ pub fn for_each_sample(
         for tf in parse_moof(&bytes, defaults).unwrap_or_default() {
             let base = tf.base_offset.unwrap_or(b.offset);
             let mut pos = prior_end;
-            for run in &tf.runs {
+            for (ri, run) in tf.runs.iter().enumerate() {
+                // Without an offset, the first run starts at the base and each later one where the
+                // run before it ends.
+                let own_base =
+                    tf.base_offset.is_some() || tf.tfhd_flags & DEFAULT_BASE_IS_MOOF != 0;
                 if let Some(o) = run.data_offset {
                     pos = base.saturating_add_signed(o as i64);
-                } else if tf.base_offset.is_some() || tf.tfhd_flags & DEFAULT_BASE_IS_MOOF != 0 {
+                } else if ri == 0 && own_base {
                     pos = base;
                 }
                 for s in &run.samples {
@@ -745,6 +748,51 @@ mod tests {
                 assert_eq!((plan.last_listed, plan.last_kept), (3, 0));
             }
         }
+    }
+
+    /// Found by fuzzing. A second run without an offset follows the first one. The plan placed it
+    /// twice, by two rules, and could copy past the end of the file.
+    #[test]
+    fn a_run_without_an_offset_follows_the_run_before_it() {
+        let build = |data_offset: i32| {
+            let mut tfhd = Vec::new();
+            tfhd.put_u32(DEFAULT_BASE_IS_MOOF | DEFAULT_DURATION);
+            tfhd.put_u32(1);
+            tfhd.put_u32(100);
+            let mut traf = Vec::new();
+            put_box(&mut traf, b"tfhd", &tfhd);
+            for (flags, sizes) in [(DATA_OFFSET | S_SIZE, [30, 30, 0]), (S_SIZE, [20, 40, 40])] {
+                let mut trun = Vec::new();
+                trun.put_u32(flags);
+                trun.put_u32(3);
+                if flags & DATA_OFFSET != 0 {
+                    trun.put_u32(data_offset as u32);
+                }
+                sizes.iter().for_each(|&s| trun.put_u32(s));
+                put_box(&mut traf, b"trun", &trun);
+            }
+            let (mut body, mut out) = (Vec::new(), Vec::new());
+            put_box(&mut body, b"traf", &traf);
+            put_box(&mut out, b"moof", &body);
+            out
+        };
+        let head = build(0).len();
+        let mut file = build(head as i32 + 8);
+        put_box(&mut file, b"mdat", &[7; 160]);
+        file.truncate(file.len() - 50); // cut inside the last sample but one
+        let boxes = scan_top_level(&file).unwrap();
+        let len = file.len() as u64;
+        let mut read = |o: u64, n: usize| file.get(o as usize..o as usize + n).map(<[u8]>::to_vec);
+        let mut at = Vec::new();
+        for_each_sample(&boxes, &Vec::new(), &mut read, &mut |_, o, _, _| {
+            at.push(o - head as u64 - 8);
+        });
+        assert_eq!(at, [0, 30, 60, 60, 80, 120]);
+        let ts = [(1, 1000)];
+        let plan = plan_trim(&boxes, len, &Vec::new(), Some(ts[0]), &ts, &mut read).unwrap();
+        assert_eq!((plan.last_listed, plan.last_kept), (6, 4));
+        assert_eq!(plan.copy_end, head as u64 + 8 + 80);
+        assert!(plan.copy_end <= len);
     }
 
     #[test]

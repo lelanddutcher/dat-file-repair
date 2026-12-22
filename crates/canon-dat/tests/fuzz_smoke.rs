@@ -173,3 +173,46 @@ fn repair_plan_survives_mutated_dats_and_references() {
         }
     }
 }
+
+/// Writes the start inputs for the cargo-fuzz targets when `CANON_FUZZ_SEEDS` names a folder
+/// (`.github/workflows/fuzz.yml`). They are synthetic, like every input here.
+#[test]
+fn write_fuzz_seeds() {
+    let Some(dir) = std::env::var_os("CANON_FUZZ_SEEDS") else {
+        return;
+    };
+    let put = |target: &str, name: &str, data: &[u8]| {
+        let dir = Path::new(&dir).join(target);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), data).unwrap();
+    };
+    for (i, pcm) in [0, 2, 4].into_iter().enumerate() {
+        let dat = common::dat(2, pcm);
+        let clip = common::reference(pcm, &common::dat(1, pcm)[16..]);
+        put("repi_walk", &format!("dat-{i}"), &dat);
+        put("mp4_reference", &format!("clip-{i}"), &clip);
+        put("repair_plan", &format!("dat-{i}"), &dat);
+        let mut both = b"REF1".to_vec();
+        both.extend((clip.len() as u32).to_be_bytes());
+        both.extend(&clip);
+        both.extend(&dat);
+        put("repair_plan", &format!("both-{i}"), &both);
+    }
+    put("repi_walk", "aac", &common::aac_dat(6, 25, 1));
+    put("repair_plan", "aac", &common::aac_dat(6, 25, 1));
+    for mode in 0..8u8 {
+        let mut d = vec![mode];
+        d.extend(common::hvcc());
+        put("codec_headers", &format!("hvcc-{mode}"), &d);
+        for (i, &(t, poc)) in common::GOP.iter().take(3).enumerate() {
+            let mut d = vec![mode];
+            d.extend(common::frame(t, poc, 80));
+            put("codec_headers", &format!("frame-{mode}-{i}"), &d);
+        }
+        for (name, unit) in [("sps", common::sps()), ("pps", common::pps())] {
+            let mut d = vec![mode];
+            d.extend(unit);
+            put("codec_headers", &format!("{name}-{mode}"), &d);
+        }
+    }
+}
