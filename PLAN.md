@@ -23,6 +23,8 @@ clip anyway", R5 FHD 25p/50p and 4K 50p built-in settings).
   default). v0.1.0 users download v0.2.0 once. Not in the app yet (the CLI has the first two):
   per-file rotation, keeping the reference clip's metadata, single-file "Save as", the leftover
   clean-up prompt.
+- Shared engine (2026-12-22): the Canon code is the crate `canon-dat`, also meant for FootageFix
+  (`docs/dev/canon-dat.md`). v0.2.2 is prepared (version, notes) but not published.
 - Open: Windows code signing, Mac signing in CI, admin-password card
   imaging, Premiere test, card time-zone check on a real Canon card, camcorder (Vixia) `.DAT` reports.
 

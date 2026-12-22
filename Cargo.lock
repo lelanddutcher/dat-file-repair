@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "canon-dat"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "memchr",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "datfix"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "clap",
  "datfix-core",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "datfix-app"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "datfix-core",
  "fs4",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "datfix-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "canon-dat",
  "serde",

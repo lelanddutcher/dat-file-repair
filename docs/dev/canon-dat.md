@@ -102,10 +102,10 @@ These steps were tried on a scratch copy of FootageFix `3cdb49d`: the engine, th
 and the app compile. If FootageFix changed any file in step 2 after `3cdb49d`, bring that change
 here first: `git diff 3cdb49d..origin/main -- <the files>` in its repository.
 
-**1. Add the dependency.** In the root `Cargo.toml`, under `[workspace.dependencies]`:
+**1. Add the dependency.** The revision below is the merge that added the crate (#33). In the root `Cargo.toml`, under `[workspace.dependencies]`:
 
 ```toml
-canon-dat = { git = "https://github.com/lelanddutcher/dat-file-repair", rev = "PINNED_REVISION" }
+canon-dat = { git = "https://github.com/lelanddutcher/dat-file-repair", rev = "d1acded0c7868f7c1b8616d2464191dd7c17d3b4" }
 ```
 
 and `canon-dat.workspace = true` under `[dependencies]` of `footagefix-core`. Commit the changed

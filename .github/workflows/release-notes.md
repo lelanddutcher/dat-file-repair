@@ -35,4 +35,16 @@ step-by-step use.
 
 ## Changes
 
-<!-- Write the notable changes here before publishing this draft. -->
+<!-- These are the changes of 0.2.2. Replace them for the next version. -->
+
+- **Correct timecode mode for 23.976p.** When DATfix has to build the timecode track itself (your
+  healthy clip has none that fits), it marked 23.976p timecode as drop-frame, a mode that does not
+  exist at that rate. Editing programs could then show a wrong timecode. DATfix now copies the mode
+  from your healthy clip. At 29.97p, 59.94p and 119.88p without such a clip it still writes
+  drop-frame, and the report says that this is an assumption. Picture and sound were never affected.
+- **Clearer messages** when the system does not let DATfix open a file, when a drive does not answer
+  in time, and when the file given as the healthy clip is an MXF or MPEG transport stream.
+- **Built-in settings are chosen more often without a healthy clip.** When several fit a recording,
+  the app now lets its bundled ffmpeg decide.
+- **Under the hood:** the Canon repair engine is now shared with FootageFix, so a fix in one app
+  reaches both. Repairs of the test recordings are byte for byte the same as before.
