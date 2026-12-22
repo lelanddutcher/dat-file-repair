@@ -46,5 +46,5 @@ step-by-step use.
   in time, and when the file given as the healthy clip is an MXF or MPEG transport stream.
 - **Built-in settings are chosen more often without a healthy clip.** When several fit a recording,
   the app now lets its bundled ffmpeg decide.
-- **Under the hood:** the Canon repair engine is now shared with FootageFix, so a fix in one app
-  reaches both. Repairs of the test recordings are byte for byte the same as before.
+- **Under the hood:** the Canon repair engine is now a library of its own, so that FootageFix, our
+  general repair app, can use the same code. Repairs of the test recordings are byte for byte the same as before.
