@@ -319,6 +319,25 @@ pub fn drop_frame_of(trak: &Atom) -> Option<bool> {
     Some(flags & TMCD_DROP_FRAME != 0)
 }
 
+/// A sound track with any sample entry. The writer rebuilds every table.
+pub fn sound_trak(track_id: u32, entry: Vec<u8>, timescale: u32) -> Atom {
+    let minf = Atom::container(
+        b"minf",
+        vec![
+            Atom::leaf(b"smhd", vec![0; 8]),
+            dinf(),
+            stbl(entry, 1, 0, 1),
+        ],
+    );
+    Atom::container(
+        b"trak",
+        vec![
+            tkhd(track_id, 1, 0x0100, (0, 0)),
+            Atom::container(b"mdia", vec![mdhd(timescale), hdlr(b"soun"), minf]),
+        ],
+    )
+}
+
 /// The `tmcd` sample entry for a frame rate. `drop_frame` is ignored at a rate that has no
 /// drop-frame timecode ([`can_drop_frame`]).
 pub fn tmcd_entry(rate: FrameRate, drop_frame: bool) -> Vec<u8> {
