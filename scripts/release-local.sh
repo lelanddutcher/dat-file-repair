@@ -368,7 +368,15 @@ if not table:
 notes = open(".github/workflows/release-notes.md", encoding="utf-8").read()
 notes = (notes.replace("{{VERSION}}", version).replace("{{TAG}}", tag)
               .replace("{{CAMERAS}}", "## Supported cameras\n\n" + table))
-open(out, "w", encoding="utf-8").write(notes)
+# GitHub shows every line break of a release text, so join the wrapped lines of a paragraph.
+lines = []
+for line in notes.splitlines():
+    new_block = not line.strip() or line.lstrip().startswith(("#", "- ", "|", "<"))
+    if lines and not new_block and lines[-1].strip() and not lines[-1].startswith(("#", "|", "<")):
+        lines[-1] += " " + line.strip()
+    else:
+        lines.append(line)
+open(out, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 
 step "Check names and write SHA256SUMS.txt"
