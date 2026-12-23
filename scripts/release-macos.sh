@@ -11,6 +11,8 @@
 #                           "Developer ID Application: <Name> (<TEAMID>)". The certificate must
 #                           be in the login keychain.
 #   DATFIX_NOTARY_PROFILE   required. A `notarytool store-credentials` keychain profile name.
+#   DATFIX_UNSIGNED_APP     optional. A DATfix-unsigned.app.tar.gz from the GitHub `release`
+#                           workflow. The script then signs that app instead of building one.
 #   DATFIX_NOTARYTOOL       optional. A command that takes `notarytool` arguments (default:
 #                           `xcrun notarytool`). Set it to a wrapper script to notarize elsewhere.
 #
@@ -42,27 +44,43 @@ FINAL="$OUT/DATfix_${VERSION}_macos_universal.dmg"
 
 step() { printf '\n== %s\n' "$*"; }
 
-SIDECARS="$ROOT/app/src-tauri/binaries"
-if [ ! -x "$SIDECARS/ffmpeg-$TARGET" ] || [ ! -x "$SIDECARS/ffprobe-$TARGET" ]; then
-  step "Build the bundled ffmpeg and ffprobe ($TARGET)"
-  "$ROOT/scripts/build-ffmpeg.sh" "$TARGET"
+APP="$BUNDLE/macos/DATfix.app"
+if [ -n "${DATFIX_UNSIGNED_APP:-}" ]; then
+  step "Unpack the app built on GitHub"
+  rm -rf "$BUNDLE/macos"
+  mkdir -p "$BUNDLE/macos"
+  tar -xzf "$DATFIX_UNSIGNED_APP" -C "$BUNDLE/macos"
+  [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$VERSION" ] ||
+    { echo "the app from GitHub is not version $VERSION" >&2; exit 1; }
+  # Sparkle comes from a fresh copy, checked against its pinned checksum, not from the archive.
+  SPARKLE_BIN="$("$ROOT/scripts/fetch-updater.sh")"
+  rm -rf "$APP/Contents/Frameworks/Sparkle.framework"
+  ditto "$ROOT/app/src-tauri/updater/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+  # Tauri signs ffmpeg and ffprobe in a local build; here they come unsigned.
+  codesign --force --timestamp --options runtime --sign "$IDENTITY" \
+    "$APP/Contents/MacOS/ffmpeg" "$APP/Contents/MacOS/ffprobe"
+else
+  SIDECARS="$ROOT/app/src-tauri/binaries"
+  if [ ! -x "$SIDECARS/ffmpeg-$TARGET" ] || [ ! -x "$SIDECARS/ffprobe-$TARGET" ]; then
+    step "Build the bundled ffmpeg and ffprobe ($TARGET)"
+    "$ROOT/scripts/build-ffmpeg.sh" "$TARGET"
+  fi
+
+  step "Fetch the update library (Sparkle)"
+  SPARKLE_BIN="$("$ROOT/scripts/fetch-updater.sh")"
+
+  step "Build and sign DATfix $VERSION ($IDENTITY)"
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
+  (cd "$ROOT/app" && npm ci --silent)
+  # tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars, tauri.sparkle.conf.json the
+  # Sparkle framework. Only the .app is bundled here: Sparkle's helpers must be signed again
+  # (below) before the app is sealed, so the .dmg is made afterwards from the final app.
+  (cd "$ROOT/app" && APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
+    cargo tauri build --target "$TARGET" --bundles app \
+      --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.sparkle.conf.json)
 fi
 
-step "Fetch the update library (Sparkle)"
-SPARKLE_BIN="$("$ROOT/scripts/fetch-updater.sh")"
-
-step "Build and sign DATfix $VERSION ($IDENTITY)"
-rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
-(cd "$ROOT/app" && npm ci --silent)
-# tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars, tauri.sparkle.conf.json the
-# Sparkle framework. Only the .app is bundled here: Sparkle's helpers must be signed again
-# (below) before the app is sealed, so the .dmg is made afterwards from the final app.
-(cd "$ROOT/app" && APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
-  cargo tauri build --target "$TARGET" --bundles app \
-    --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.sparkle.conf.json)
-
-APP="$BUNDLE/macos/DATfix.app"
-step "Sign Sparkle's helpers and the app"
+step "Sign Sparkle's helpers and the app ($IDENTITY)"
 "$ROOT/scripts/sign-sparkle.sh" "$APP" "$IDENTITY"
 FW="$APP/Contents/Frameworks/Sparkle.framework"
 codesign --verify --deep --strict "$APP"

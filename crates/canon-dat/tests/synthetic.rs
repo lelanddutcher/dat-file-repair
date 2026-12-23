@@ -664,6 +664,66 @@ fn write_fuzz_seeds() {
     }
 }
 
+/// Makes a playable test recording for scripts/windows-smoke.ps1: `cut.DAT` and a healthy clip,
+/// `healthy.MP4`, in the folder `DATFIX_SMOKE_DIR`. The pictures come from `source.mp4` in that
+/// folder, a 25p All-Intra HEVC file made with ffmpeg. Skipped when the variable is unset.
+#[test]
+fn write_smoke_clip() {
+    use canon_dat::mp4::atom;
+
+    let Some(dir) = std::env::var_os("DATFIX_SMOKE_DIR") else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    let source = Reference::open(dir.join("source.mp4").as_path()).unwrap();
+    let video = source.video_track().unwrap();
+    let bytes = std::fs::read(dir.join("source.mp4")).unwrap();
+    let frames: Vec<Vec<u8>> = source
+        .sample_locations(video)
+        .unwrap()
+        .iter()
+        .map(|&(at, size)| bytes[at as usize..at as usize + size as usize].to_vec())
+        .collect();
+
+    // Groups of 12 frames (0.48 s): timecode, one mono 24-bit PCM stream, video.
+    let mut dat = vec![
+        0, 0, 0, 0, b'm', b'd', b'a', b't', 0, 0, 0, 8, b'w', b'i', b'd', b'e',
+    ];
+    for (i, g) in frames.chunks_exact(12).enumerate() {
+        let tc: Vec<Vec<u8>> = (0..12)
+            .map(|k| ((i * 12 + k) as u32).to_be_bytes().to_vec())
+            .collect();
+        dat.extend(common::group(b"tmcd", 4, &tc));
+        let pcm: Vec<Vec<u8>> = (0..23_040).map(|k| vec![0, (k >> 6) as u8, 0]).collect();
+        dat.extend(common::group(b"lpcm", 3, &pcm));
+        dat.extend(common::group(b"vide", 0, g));
+    }
+
+    // The clip's index names the real codec settings, taken from the source.
+    let healthy = common::reference(1, &dat[16..]);
+    let entry = source
+        .trak(video)
+        .find(&[b"mdia", b"minf", b"stbl", b"stsd"])
+        .unwrap()
+        .clone();
+    let mut atoms = atom::parse_atoms(&healthy).unwrap();
+    let moov = atoms.iter_mut().find(|a| a.kind.0 == *b"moov").unwrap();
+    let trak = moov
+        .children_mut()
+        .iter_mut()
+        .find(|a| a.kind.0 == *b"trak")
+        .unwrap();
+    *trak
+        .find_mut(&[b"mdia", b"minf", b"stbl", b"stsd"])
+        .unwrap() = entry;
+    let healthy: Vec<u8> = atoms.iter().flat_map(|a| a.to_bytes()).collect();
+    write(&dir.join("healthy.MP4"), &healthy);
+
+    // Cut inside the last frame, as an empty battery leaves it.
+    dat.truncate(dat.len() - frames[0].len() / 2);
+    write(&dir.join("cut.DAT"), &dat);
+}
+
 // Issue #7: an EOS R5 recording at 25p with AAC sound. Without PCM audio the old code guessed
 // 23.976p from the 12 frames per group and turned the camera's own 25p clips away.
 

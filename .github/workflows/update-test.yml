@@ -1,0 +1,102 @@
+# Tests a real Windows update: installs a published version, lets the app update itself, and
+# checks the new version. Run it by hand (docs/dev/releasing.md, "Testing an update").
+#
+#   Before a release: give the run id of the `release` workflow that built the new version and the
+#     signature that release-local.sh printed. The files are served on the test machine itself.
+#   After a release: leave both empty. The old app then uses the live update feed.
+name: update-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Published version to start from
+        default: 0.2.1
+        required: true
+      to:
+        description: Version it must update to
+        required: true
+      run_id:
+        description: Run id of the release workflow (empty = live feed)
+      signature:
+        description: sparkle:edSignature of the new setup .exe (with run_id)
+
+permissions:
+  contents: read
+  actions: read # to download the other run's artifact
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      RUN_ID: ${{ inputs.run_id }}
+      SIGNATURE: ${{ inputs.signature }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Update from the old version to the new one
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download "v$env:FROM" -p '*-setup.exe' -D old
+          if ($LASTEXITCODE) { throw 'cannot download the old version' }
+          Start-Process -Wait (Get-Item old/*-setup.exe).FullName -ArgumentList '/S'
+          $exe = "$env:LOCALAPPDATA\DATfix\datfix-app.exe"
+          $version = { (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion }
+          "installed: $(& $version)"
+          if (-not "$(& $version)".StartsWith($env:FROM)) { throw 'the old version did not install' }
+          if ($env:RUN_ID) {
+            gh run download $env:RUN_ID -n windows-release -D new
+            if ($LASTEXITCODE) { throw 'cannot download the new version' }
+            $setup = Get-Item "new/DATfix_$($env:TO)_windows_x64-setup.exe"
+            # Only the Windows entry matters here; the Mac one names a file that is not there.
+            $env:DATFIX_APPCAST_BASE = 'http://127.0.0.1:8765'
+            $sig = "sparkle:edSignature=`"$env:SIGNATURE`" length=`"$($setup.Length)`""
+            python -I scripts/appcast.py new/appcast.xml $env:TO 11.0 none.zip $sig $setup.FullName $sig
+            if ($LASTEXITCODE) { throw 'cannot write the test feed' }
+            Start-Process python -ArgumentList '-I', '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'new' `
+              -RedirectStandardError feed.log -RedirectStandardOutput feed.out
+            Start-Sleep 3
+            $env:DATFIX_DEV_APPCAST = 'http://127.0.0.1:8765/appcast.xml'
+          }
+          $env:DATFIX_DEV_UPDATE_CHECK = 'install'
+          $old = Start-Process -PassThru $exe
+          $ok = $false
+          $out = New-Item -ItemType Directory -Force shots
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          Add-Type -Namespace Native -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+          $install = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Install update')
+          for ($i = 0; $i -lt 36 -and -not $ok; $i++) {
+            Start-Sleep 5
+            # The update waits for the person to press this button.
+            $button = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $install)
+            if ($button) {
+              'pressing "Install update"'
+              [Native.Win]::PostMessage($button.Current.NativeWindowHandle, 0x00F5, 0, 0) | Out-Null # BM_CLICK
+            }
+            $new = Get-Process datfix-app -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
+            $ok = "$(& $version)".StartsWith($env:TO) -and $new
+            if ($i % 4 -eq 0) {
+              "$(($i + 1) * 5) s: version $(& $version); windows: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join ', ')"
+              $b = [Windows.Forms.SystemInformation]::VirtualScreen
+              $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
+              [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$out/$i.png")
+            }
+          }
+          if (Test-Path feed.log) { Get-Content feed.log }
+          "after the update: $(& $version); running: $((Get-Process datfix-app -ErrorAction SilentlyContinue).Id)"
+          Get-Process datfix-app, python -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $ok) { throw "the app did not update to $env:TO and restart" }
+      # Pictures of our own app on an empty machine, to see where an update stopped.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: update-test-screens
+          path: shots
+          retention-days: 3

@@ -55,8 +55,8 @@ if [ ! -f "$WS/WinSparkle.dll" ]; then
 fi
 
 rm -rf "$DEST" && mkdir -p "$DEST"
-# ditto keeps the framework's symlinks (Versions/Current) intact.
-ditto "$SP/Sparkle.framework" "$DEST/Sparkle.framework"
+# -P keeps the framework's symlinks (Versions/Current). cp and not ditto: GitHub runs this on Linux too.
+cp -RP "$SP/Sparkle.framework" "$DEST/Sparkle.framework"
 cp "$WS/WinSparkle.dll" "$DEST/WinSparkle.dll"
 echo "Sparkle $SPARKLE_VERSION and WinSparkle $WINSPARKLE_VERSION in $DEST" >&2
 echo "$SP/bin"

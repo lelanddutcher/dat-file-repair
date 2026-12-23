@@ -1,27 +1,32 @@
-# Building and releasing on local machines
+# Building and releasing
 
-This note is for maintainers. It explains how DATfix release files are built and how the
-pull-request checks are run. Both run on local machines.
+This note is for maintainers. It explains how DATfix release files are built, signed, tested and
+published, and how the pull-request checks are run.
 
 ## Background
 
-- **GitHub Actions** is GitHub's service that runs jobs on GitHub's own computers ("hosted
-  runners"). DATfix has two such jobs, called workflows, in `.github/workflows/`: `rust` (the
-  pull-request checks) and `release` (the release files, used for v0.1.0).
-- On 2026-11-30 the maintainer decided that builds run on local machines, not on GitHub's
-  computers. The maintainer has the machines, and the same scripts serve DATfix and FootageFix
-  (the maintainer's general video-repair app).
-- `release` keeps only a manual trigger (`workflow_dispatch`). It also lacks the bundled ffmpeg.
-  The file stays as a reference for what a release must contain. Do not enable it, and do not add
-  push, pull-request or tag triggers.
-- `rust` stays as it is: a light check on each pull request (fmt, clippy, tests of the engine and
-  the CLI). Do not add jobs to it.
-- Two scripts do the builds. Both run on a Mac and are started by hand:
+- **GitHub Actions** is GitHub's service that runs jobs on GitHub's own computers. DATfix has these
+  jobs, called workflows, in `.github/workflows/`:
+  - `rust`: the checks on each pull request (fmt, clippy, tests of the engine and the CLI).
+  - `fuzz`: feeds damaged input to the engine's parsers.
+  - `release`: builds every release file, unsigned, and tests the Windows installers on a clean
+    machine. A pushed version tag (`v1.2.3`) starts it, or start it by hand for a dry run.
+  - `ffmpeg`: builds the bundled ffmpeg. `release` calls it.
+  - `update-test`: lets a published Windows version update itself to a new one.
+- From 2026-11-30 to 2026-12-22 all builds ran on local machines. They moved to GitHub because the
+  Windows build host is not always on. The local build still works and is described below.
+- **Signing stays on the maintainer's Mac.** The Apple certificate, the notary login and the
+  update-signing key never go to GitHub, and the workflows use no secrets.
+- **No recording goes to GitHub.** The Windows test makes its own `.DAT` from a test picture
+  (`write_smoke_clip` in the canon-dat tests).
+- Two scripts run on a Mac and are started by hand:
   - `scripts/check-local.sh` runs the pull-request checks, including the app crate and the
     front end, which `rust` does not build.
-  - `scripts/release-local.sh` builds every release file.
+  - `scripts/release-local.sh` makes the release: with `--from-github` it takes the files that
+    `release` built, signs the Mac app, and writes the checksums, the update feed and the draft
+    release. Without it, it builds everything on local machines.
 
-## The machines
+## The machines (local builds)
 
 | Machine | Builds | How it is reached |
 |---|---|---|
@@ -170,6 +175,7 @@ At the end it prints a time for each part.
 |---|---|
 | `--dev` | A dry run. The files are named `0.0.0-dev+<short sha>`. The binaries keep the `Cargo.toml` version (WiX refuses a non-numeric pre-release in an MSI version). |
 | `--version <v>` | Fail unless the app and crates are at `<v>`. |
+| `--from-github` | Take the Windows files, the unsigned Mac app and the Mac CLI from the `release` run for this commit. Waits for the run and stops if any part of it failed. Needs `--sign`. |
 | `--skip-windows` | Build only the macOS files. No `SHA256SUMS.txt` is written, because the set is incomplete. |
 | `--sign` | Sign and notarize the macOS app (and Sparkle inside it) with `scripts/release-macos.sh`. It needs `APPLE_SIGNING_IDENTITY`, `DATFIX_NOTARY_PROFILE` and the maintainer's login keychain, so run it from a GUI-session shell. |
 | `--draft-release` | Create a draft GitHub Release and upload the files. The tag `v<v>` must exist on GitHub and point at `HEAD`. |
@@ -247,20 +253,34 @@ version (macOS: Sparkle's "Install Update"; Windows: WinSparkle with `/P /R`).
 1. Set `version` in `[workspace.package]` (`Cargo.toml`) and in `app/package.json`. Run
    `cargo build` so `Cargo.lock` follows. Merge to `main`.
 2. Run `scripts/check-local.sh --windows` on `main`.
-3. Tag and push the tag: `git tag v<v> && git push origin v<v>`.
-4. Build, sign and publish a draft:
+3. Write "Changes" and "Known limits" in `.github/workflows/release-notes.md`, in plain English for
+   people who do not program.
+4. Tag and push the tag: `git tag v<v> && git push origin v<v>`. This starts `release` on GitHub.
+5. Sign, and make a draft release. The script waits for the GitHub run:
 
    ```sh
-   export DATFIX_WIN_HOST=<ssh alias of the Windows host>
    export APPLE_SIGNING_IDENTITY="Developer ID Application: …" DATFIX_NOTARY_PROFILE=<profile>
-   scripts/release-local.sh --version <v> --sign --draft-release
+   scripts/release-local.sh --version <v> --from-github --sign --draft-release
    ```
 
-5. Check the files (next section). Open the draft release on GitHub, edit "Changes", publish.
-6. Commit the updated `docs/appcast.xml` to `main` (through a pull request). Pages then serves
+6. Check the files on a Mac ("Checking a build by hand"), and test the update from the last
+   published version on both systems ("Testing an update before a release").
+7. Publish the draft release on GitHub.
+8. Commit the updated `docs/appcast.xml` to `main` (through a pull request). Pages then serves
    the new feed, and installed apps offer the update.
+9. Run `update-test` once more with only `from` and `to`: the old app then uses the live feed.
 
-A dry run is `scripts/release-local.sh --dev`. The first DATfix run (2026-12-01, ffmpeg cache
+### Testing an update before a release
+
+- **Windows:** run the `update-test` workflow. `run_id` is the `release` run, and `signature` is the
+  `sparkle:edSignature` of the setup `.exe` in the new `docs/appcast.xml`:
+  `gh workflow run update-test.yml -f from=<old> -f to=<v> -f run_id=<id> -f signature=<signature>`.
+- **Mac:** serve the new `.app.zip` and a feed that points at it from this Mac, and start a copy of
+  the old app with `DATFIX_DEV_APPCAST` ("Testing an update locally", steps 2 and 3).
+
+A dry run on GitHub is `gh workflow run release.yml --ref <branch>`; then
+`scripts/release-local.sh --dev --from-github --sign` signs what it built. A local dry run is
+`scripts/release-local.sh --dev`. The first DATfix run (2026-12-01, ffmpeg cache
 seeded from FootageFix) took about 9 minutes: the macOS app 8 minutes with a cold Rust build, and
 the Windows build 9 minutes at the same time, including a cold Rust build on the host.
 
@@ -283,7 +303,8 @@ The script checks file contents. Before you publish, also check that the app run
 
 - macOS: open the `.dmg`, start the app, and repair a small sample. The steps for a repair
   with only the bundled ffmpeg are in `docs/dev/ffmpeg-bundling.md`, "Verifying".
-- Windows: install the setup `.exe` silently on the Windows host and repair a small sample
+- Windows: `scripts/windows-smoke.ps1` does this in the `release` workflow, with a made-up
+  recording. To repeat it with a real one, install the setup `.exe` silently on the Windows host and repair a small sample
   with the installed app, using only its bundled ffmpeg. Since 0.2.0 the test hook takes a
   `job` (`docs/dev/rust-learnings.md`, "Dev hooks"); the 0.1 form (`dats`, `reference`,
   `outDir`) is ignored, and the app prints `{"started":true}` and then waits. The app is a GUI
