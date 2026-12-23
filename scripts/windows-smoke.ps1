@@ -80,7 +80,7 @@ Stop-Process -Id $a.Id -Force -ErrorAction SilentlyContinue
 $env:Path = $oldPath
 Remove-Item Env:DATFIX_DEV_AUTORUN, Env:DATFIX_DEV_JOB_DIR
 Get-Content $log
-Check (Select-String $log -SimpleMatch '{"final":{"Recovered":1}}' -Quiet) 'the app reports the recording as recovered'
+Check (Select-String $log -SimpleMatch -Pattern '{"final":{"Recovered":1}}' -Quiet) 'the app reports the recording as recovered'
 $fixed = @(Get-ChildItem $in -Filter '*_repaired*')
 Check ($fixed.Count -eq 1) 'one repaired file'
 CheckRepair $fixed[0].FullName
