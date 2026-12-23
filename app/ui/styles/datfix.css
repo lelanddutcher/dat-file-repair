@@ -52,4 +52,4 @@
 /* A short cut-off end is too narrow for its words ("never saved · −0.2 s"). The note, the legend
    and the tile already say it, so hide the words instead of cutting them. */
 .band .tk .sp.cut{container-type:inline-size}
-@container (max-width:130px){.band .tk .sp.cut em{display:none}}
+@container (max-width:175px){.band .tk .sp.cut em{display:none}}
