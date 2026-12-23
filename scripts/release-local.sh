@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build every DATfix release asset on local machines: macOS on this Mac, Windows on a
-# Windows build host reached by ssh. It replaces the GitHub release workflow; the procedure
-# is in docs/dev/releasing.md.
+# Make every DATfix release asset. With --from-github (the usual way), GitHub's `release`
+# workflow builds and this Mac signs. Without it, macOS is built on this Mac and Windows on a
+# Windows build host reached by ssh. The procedure is in docs/dev/releasing.md.
 #
 # Usage: scripts/release-local.sh [options]
 #
@@ -9,6 +9,10 @@
 #                    version in Cargo.toml. Without --dev the version is the one in Cargo.toml
 #                    and app/package.json, which must agree.
 #   --version <v>    Fail unless the app and crate versions equal <v> (a release check).
+#   --from-github    Take the Windows assets, the unsigned Mac app and the Mac CLI from the
+#                    `release` workflow run for this commit (a pushed v* tag starts one; with
+#                    --dev, start it by hand). Waits for the run and fails unless all of it
+#                    passed. Nothing is compiled here; needs --sign.
 #   --skip-windows   Build only the macOS assets. The run is then incomplete and gets no
 #                    SHA256SUMS.txt.
 #   --sign           Sign and notarize the macOS app with scripts/release-macos.sh. Needs
@@ -50,11 +54,12 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/lib-local.sh"
 be_background "$0" "$@"
 
-DEV=0 WANT_VERSION="" WINDOWS=1 SIGN=0 DRAFT=0 OUT_ROOT="$ROOT/dist"
+DEV=0 WANT_VERSION="" WINDOWS=1 GITHUB=0 SIGN=0 DRAFT=0 OUT_ROOT="$ROOT/dist"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dev) DEV=1 ;;
     --version) WANT_VERSION="${2:?--version needs a value}"; shift ;;
+    --from-github) GITHUB=1 ;;
     --skip-windows) WINDOWS=0 ;;
     --sign) SIGN=1 ;;
     --draft-release) DRAFT=1 ;;
@@ -64,6 +69,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+[ $GITHUB = 0 ] || { [ $SIGN = 1 ] && [ $WINDOWS = 1 ]; } || die "--from-github needs --sign, and not --skip-windows"
 [ $DRAFT = 0 ] || [ $DEV = 0 ] || die "--draft-release needs a real version, not --dev"
 [ $DRAFT = 0 ] || [ $WINDOWS = 1 ] || die "--draft-release needs the Windows assets"
 
@@ -76,7 +82,8 @@ cd "$ROOT"
 
 # ---- 1. Preflight: clean tree, versions, tools ---------------------------------------------
 step "Preflight"
-need git cargo rustup npm trunk jq lipo hdiutil shasum python3 x86_64-w64-mingw32-objdump
+need git cargo jq lipo hdiutil shasum python3
+[ $GITHUB = 1 ] || need rustup npm trunk x86_64-w64-mingw32-objdump
 [ -z "$(git status --porcelain)" ] || { git status --short; die "the working tree is not clean; commit or stash first"; }
 SHA="$(git rev-parse HEAD)"
 SHORT="$(git rev-parse --short=7 HEAD)"
@@ -108,7 +115,11 @@ fi
 step "Update libraries (Sparkle, WinSparkle)"
 SPARKLE_BIN="$(scripts/fetch-updater.sh)"
 [ -x "$SPARKLE_BIN/sign_update" ] || die "Sparkle's sign_update is missing from $SPARKLE_BIN"
-if [ $WINDOWS = 1 ]; then
+if [ $GITHUB = 1 ]; then
+  need gh
+  GH_RUN="$(gh run list --workflow release.yml --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+  [ -n "$GH_RUN" ] || die "no release workflow run for $SHORT on GitHub (push the tag, or: gh workflow run release.yml --ref <branch>)"
+elif [ $WINDOWS = 1 ]; then
   win_ps "'windows host ok'" >/dev/null || die "cannot reach the Windows build host $(win_host) by ssh"
 fi
 
@@ -117,7 +128,9 @@ LOGS="$OUT_ROOT/$VERSION.logs"
 rm -rf "$OUT" "$LOGS"
 mkdir -p "$OUT" "$LOGS"
 echo "DATfix $VERSION from $SHORT -> $OUT"
-echo "Windows host: $([ $WINDOWS = 1 ] && win_host || echo skipped)"
+if [ $GITHUB = 1 ]; then echo "Built by GitHub run $GH_RUN"
+elif [ $WINDOWS = 1 ]; then echo "Windows host: $(win_host)"
+else echo "Windows: skipped"; fi
 
 trap 'stop_gate_watcher; print_timings' EXIT
 start_gate_watcher
@@ -167,6 +180,7 @@ sidecars() { # target: build into the cache unless it is there
   check_sidecars "$t" "$dir"
 }
 
+if [ $GITHUB = 0 ]; then
 step "ffmpeg sidecars (cache $CACHE)"
 timed "ffmpeg sidecars, macOS" - sidecars "$MAC_TARGET"
 if [ $WINDOWS = 1 ]; then timed "ffmpeg sidecars, Windows" - sidecars "$WIN_TARGET"; fi
@@ -179,6 +193,7 @@ chmod 755 app/src-tauri/binaries/*
 step "Web page (trunk build)"
 gate_wait
 timed "web page (trunk build)" - build_web
+fi
 
 # ---- 3. Windows, on the build host, in the background ---------------------------------------
 windows_build() {
@@ -201,18 +216,35 @@ windows_build() {
   echo "download: $(( $(date +%s) - t0 ))s"
 }
 WIN_PID=""
-if [ $WINDOWS = 1 ]; then
+if [ $WINDOWS = 1 ] && [ $GITHUB = 0 ]; then
   step "Windows build started on $(win_host) (log: $LOGS/windows.log)"
   WIN_T0=$(date +%s)
   windows_build >"$LOGS/windows.log" 2>&1 &
   WIN_PID=$!
 fi
 
+# ---- 3b. Everything from GitHub -------------------------------------------------------------
+from_github() {
+  # Exits non-zero when any job failed, the installer smoke test included.
+  gh run watch "$GH_RUN" --interval 30 --exit-status >/dev/null
+  gh run download "$GH_RUN" -n windows-release -D "$LOGS/github"
+  gh run download "$GH_RUN" -n macos-unsigned -D "$LOGS/github"
+  mv "$LOGS/github/"*_windows_* "$LOGS/github/"datfix-cli-* "$OUT/"
+  chmod 644 "$OUT"/*
+  export DATFIX_UNSIGNED_APP="$LOGS/github/DATfix-unsigned.app.tar.gz"
+}
+if [ $GITHUB = 1 ]; then
+  step "Wait for GitHub run $GH_RUN, then download"
+  from_github
+fi
+
 # ---- 4. macOS -------------------------------------------------------------------------------
 mac_app() {
-  gate_wait
-  rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
-  (cd app && npm ci --no-audit --no-fund)
+  if [ $GITHUB = 0 ]; then
+    gate_wait
+    rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
+    (cd app && npm ci --no-audit --no-fund)
+  fi
   if [ $SIGN = 1 ]; then
     scripts/release-macos.sh "$LOGS/signed"
     cp "$(ls "$LOGS"/signed/DATfix_*_macos_universal.dmg | head -1)" "$OUT/DATfix_${VERSION}_macos_universal.dmg"
@@ -254,8 +286,10 @@ mac_cli() {
 
 step "macOS app (log: $LOGS/macos-app.log)"
 timed "macOS app + dmg" "$LOGS/macos-app.log" mac_app
-step "macOS CLI (log: $LOGS/macos-cli.log)"
-timed "macOS CLI (2 targets)" "$LOGS/macos-cli.log" mac_cli
+if [ $GITHUB = 0 ]; then
+  step "macOS CLI (log: $LOGS/macos-cli.log)"
+  timed "macOS CLI (2 targets)" "$LOGS/macos-cli.log" mac_cli
+fi
 
 # ---- 5. Contents checks ---------------------------------------------------------------------
 # `lipo -verify_arch` with two architectures fails on recent macOS ("requires exactly one input
@@ -309,6 +343,8 @@ if [ -n "$WIN_PID" ]; then
   # The installer contents were checked on the Windows host (7-Zip listing of the setup .exe,
   # administrative unpack of the .msi). Show that part of the log.
   sed -n '/Check that the installers/,/Build the command-line tool/p' "$LOGS/windows.log" | grep -E 'ffmpeg|ffprobe|NOTICES|WinSparkle' | sed 's/^/  /' || true
+fi
+if [ $WINDOWS = 1 ]; then
   unzip -Z1 "$OUT/datfix-cli-${VERSION}-$WIN_TARGET.zip" | sort | tr '\n' ' ' | grep -q '^LICENSE README.md datfix.exe $' ||
     die "the Windows CLI zip has the wrong contents"
   echo "  Windows CLI zip: datfix.exe README.md LICENSE"

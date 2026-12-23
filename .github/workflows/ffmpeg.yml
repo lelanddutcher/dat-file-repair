@@ -1,0 +1,94 @@
+# Builds the LGPL ffmpeg and ffprobe sidecars that ship inside the desktop app.
+#
+#   ffmpeg-universal-apple-darwin     ffmpeg + ffprobe, arm64 + x86_64 (one fat file each)
+#   ffmpeg-x86_64-pc-windows-msvc     ffmpeg.exe + ffprobe.exe, cross-built with mingw-w64
+#
+# The recipe is scripts/build-ffmpeg.sh (pinned, checksummed FFmpeg and dav1d sources). The
+# result is cached by the script's hash, so a release rebuilds only after the script changes.
+# release.yml calls this workflow; a pull request that touches the recipe runs it too.
+# License duties: docs/dev/ffmpeg-bundling.md.
+name: ffmpeg
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/build-ffmpeg.sh
+      - .github/workflows/ffmpeg.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            target: universal-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: app/src-tauri/binaries
+          key: ffmpeg-${{ matrix.target }}-${{ runner.os }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+
+      - name: Install build tools (macOS)
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
+        run: brew install nasm meson ninja
+
+      # Always on Linux: the check step below needs the mingw objdump even on a cache hit.
+      - name: Install build tools (Linux, for the Windows cross build)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mingw-w64 nasm meson ninja-build pkg-config
+
+      - name: Build ffmpeg and ffprobe
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/build-ffmpeg.sh ${{ matrix.target }}
+
+      - name: Check the binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app/src-tauri/binaries
+          ls -l
+          target="${{ matrix.target }}"
+          if [[ "$target" == *apple-darwin ]]; then
+            for b in ffmpeg ffprobe; do
+              archs="$(lipo -archs "$b-${{ matrix.target }}")"
+              [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
+              "./$b-${{ matrix.target }}" -hide_banner -version | head -1
+            done
+            ./ffmpeg-${{ matrix.target }} -hide_banner -buildconf | grep -q -- --enable-libdav1d
+            # `! cmd` never trips `set -e`, so test explicitly.
+            if ./ffmpeg-${{ matrix.target }} -hide_banner -buildconf | grep -E -- '--enable-(gpl|nonfree)'; then
+              echo "::error::GPL or non-free component in the ffmpeg build"; exit 1
+            fi
+          else
+            # Only system DLLs: nothing from mingw (libgcc, winpthread) may be needed.
+            for b in ffmpeg ffprobe; do
+              dlls="$(x86_64-w64-mingw32-objdump -p "$b-${{ matrix.target }}.exe" | awk '/DLL Name/{print tolower($3)}')"
+              echo "$b: $dlls" | tr '\n' ' '; echo
+              if echo "$dlls" | grep -E 'libgcc|libwinpthread|libstdc|libdav1d'; then
+                echo "::error::$b.exe needs a mingw DLL"; exit 1
+              fi
+            done
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: app/src-tauri/binaries/*
+          if-no-files-found: error
+          retention-days: 7
