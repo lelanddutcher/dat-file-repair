@@ -39,8 +39,9 @@ step-by-step use.
 
 - **The check after a repair is much faster.** DATfix plays through every repaired video to make
   sure it is complete. One part of that check used only one processor core, so the percentage could
-  stand still for a long time on 4K video. It now uses all of them. On our 36-core test Mac, counting
-  the frames of a 3-second 4K clip went from 33 seconds to 2.4. Computers with fewer cores gain less.
+  stand still for a long time on 4K video. It now uses all of them. On our 36-core test Mac, a
+  3-second 4K clip is now repaired and checked in 4 seconds instead of 28. Computers with fewer cores
+  gain less.
 - **Correct timecode at 23.976p.** When your healthy clip has no timecode that DATfix can copy,
   DATfix makes the timecode itself. At 23.976p it used a counting mode ("drop-frame") that does not
   exist at that rate, so editing programs could show a wrong timecode. That is fixed. Picture and
@@ -54,7 +55,7 @@ step-by-step use.
   computer's memory in those ways.
 - **More private.** The small temporary file that DATfix makes while it checks a healthy clip is now
   in a folder that only your user account can open. DATfix deletes it afterwards, as before.
-- **Tidier picture of the recording.** On a very short missing end, the label no longer shows as
+- **Tidier picture of the recording.** When the missing end is short, its label no longer shows as
   half a word.
 
 ## Known limits

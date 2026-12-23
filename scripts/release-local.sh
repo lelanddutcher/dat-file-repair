@@ -368,6 +368,8 @@ if not table:
 notes = open(".github/workflows/release-notes.md", encoding="utf-8").read()
 notes = (notes.replace("{{VERSION}}", version).replace("{{TAG}}", tag)
               .replace("{{CAMERAS}}", "## Supported cameras\n\n" + table))
+# The table's links are relative to the README; a release page needs whole addresses.
+notes = notes.replace("](docs/", f"](https://github.com/lelanddutcher/dat-file-repair/blob/{tag}/docs/")
 # GitHub shows every line break of a release text, so join the wrapped lines of a paragraph.
 lines = []
 for line in notes.splitlines():
