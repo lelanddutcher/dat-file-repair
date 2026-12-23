@@ -49,3 +49,7 @@
 .crow .pos{font:400 10.5px var(--mono);color:var(--tx3)}
 .cempty{padding:40px;text-align:center;color:var(--tx3)}
 .cwait{display:flex;align-items:center;gap:10px;color:var(--tx2);font-size:13px}
+/* A short cut-off end is too narrow for its words ("never saved · −0.2 s"). The note, the legend
+   and the tile already say it, so hide the words instead of cutting them. */
+.band .tk .sp.cut{container-type:inline-size}
+@container (max-width:175px){.band .tk .sp.cut em{display:none}}

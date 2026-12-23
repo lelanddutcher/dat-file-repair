@@ -422,7 +422,9 @@ pub fn probe(
     let mut cmd = Command::new(ffprobe);
     cmd.args(["-hide_banner", "-v", "error"]);
     if count_frames {
-        cmd.arg("-count_frames");
+        // ffprobe decodes on one core unless told otherwise (ffmpeg uses them all): 33 s against
+        // 2.4 s for 199 frames of 4K 4:2:2.
+        cmd.args(["-threads", "0", "-count_frames"]);
     }
     cmd.args([
         "-show_entries",
