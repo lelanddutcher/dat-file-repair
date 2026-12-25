@@ -1097,7 +1097,7 @@ fn moov_duration(moov: &[u8]) -> Option<f64> {
             u32::from_be_bytes(moov.get(i + 16..i + 20)?.try_into().ok()?) as u64,
         )
     };
-    (ts > 0).then(|| dur as f64 / ts as f64)
+    (ts > 0).then_some(dur as f64 / ts as f64)
 }
 
 /// Builds a [`Recovered`] from a finished walk: chooses the end and reads the layout.
