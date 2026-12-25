@@ -1,5 +1,5 @@
 diff --git a/app/protocol/src/lib.rs b/app/protocol/src/lib.rs
-index a5bc95a..7e815d8 100644
+index a5bc95a..e8439dc 100644
 --- a/app/protocol/src/lib.rs
 +++ b/app/protocol/src/lib.rs
 @@ -170,6 +170,18 @@ pub struct Span {
@@ -21,6 +21,15 @@ index a5bc95a..7e815d8 100644
      /// Seconds of picture lost: the spans that are not sound-only.
      pub fn lost_seconds(&self) -> f64 {
          self.spans
+@@ -364,7 +376,7 @@ pub struct Track {
+ }
+ 
+ /// A repair's result, for the inspector.
+-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+ pub struct Outcome {
+     /// "Fully recovered", "Mostly recovered (…)", "Partly recovered (…)", "Could not repair".
 @@ -389,6 +401,20 @@ pub struct Outcome {
      pub error: Option<String>,
  }

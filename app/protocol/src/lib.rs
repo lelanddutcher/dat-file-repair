@@ -376,7 +376,7 @@ pub struct Track {
 }
 
 /// A repair's result, for the inspector.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     /// "Fully recovered", "Mostly recovered (…)", "Partly recovered (…)", "Could not repair".
