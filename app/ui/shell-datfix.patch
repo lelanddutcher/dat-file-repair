@@ -1,7 +1,48 @@
 diff --git a/app/protocol/src/lib.rs b/app/protocol/src/lib.rs
+index a5bc95a..7e815d8 100644
 --- a/app/protocol/src/lib.rs
 +++ b/app/protocol/src/lib.rs
-@@ -414,6 +414,105 @@ pub struct FileDetail {
+@@ -170,6 +170,18 @@ pub struct Span {
+ }
+ 
+ impl FileRow {
++    /// Seconds of the recording that are back. Shorter than the repaired file (`seconds`) when the
++    /// picture stands still over a loss: that time is in the file, but its pictures are not.
++    pub fn recovered_seconds(&self) -> Option<f64> {
++        let held: f64 = self
++            .spans
++            .iter()
++            .filter(|s| s.held && !s.audio_only)
++            .map(|s| (s.to - s.from).max(0.0))
++            .sum();
++        self.seconds.map(|s| (s - held).max(0.0))
++    }
++
+     /// Seconds of picture lost: the spans that are not sound-only.
+     pub fn lost_seconds(&self) -> f64 {
+         self.spans
+@@ -389,6 +401,20 @@ pub struct Outcome {
+     pub error: Option<String>,
+ }
+ 
++impl Outcome {
++    /// Seconds of the recording that are back: the length of the repaired file without the time
++    /// over which the picture stands still.
++    pub fn picture_seconds(&self) -> Option<f64> {
++        let held: f64 = self
++            .lost
++            .iter()
++            .filter(|l| l.held && !l.audio_only)
++            .filter_map(|l| l.seconds)
++            .sum();
++        self.recovered_seconds.map(|s| (s - held).max(0.0))
++    }
++}
++
+ /// Everything the inspector shows about one file. Asked for when a row is selected.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+@@ -414,6 +440,105 @@ pub struct FileDetail {
      pub log: Vec<String>,
      /// The engine's own words, for "Copy details".
      pub technical: String,
@@ -107,7 +148,41 @@ diff --git a/app/protocol/src/lib.rs b/app/protocol/src/lib.rs
  }
  
  /// A frame from the repaired file.
-@@ -490,4 +589,30 @@ mod tests {
+@@ -470,6 +595,33 @@ mod tests {
+         assert_eq!(back, ev);
+     }
+ 
++    /// A 10 s file whose picture stands still for 2 s has 8 s of the recording.
++    #[test]
++    fn a_picture_that_stands_still_is_not_recovered_time() {
++        let row: FileRow = serde_json::from_str(
++            r#"{"id":1,"name":"A.DAT","folder":"","camera":"","size":1,"seconds":10.0,
++                "status":"partly","progress":1.0,"line":"",
++                "spans":[{"from":4.0,"to":6.0,"kind":"damaged","held":true},
++                         {"from":10.0,"to":11.0,"kind":"cutoff"}]}"#,
++        )
++        .unwrap();
++        assert_eq!(row.recovered_seconds(), Some(8.0));
++        let o = Outcome {
++            recovered_seconds: Some(10.0),
++            lost: vec![Lost {
++                message: String::new(),
++                seconds: Some(2.0),
++                from: Some(4.0),
++                to: Some(6.0),
++                held: true,
++                kind: LossKind::Damaged,
++                audio_only: false,
++            }],
++            ..Default::default()
++        };
++        assert_eq!(o.picture_seconds(), Some(8.0));
++    }
++
+     #[test]
+     fn problems_sort_first() {
+         let mut all = Status::ALL.to_vec();
+@@ -490,4 +642,30 @@ mod tests {
          assert_eq!(s.output, OutputMode::Folder);
          assert_eq!(s.repairs_at_once, 2);
      }
@@ -138,7 +213,31 @@ diff --git a/app/protocol/src/lib.rs b/app/protocol/src/lib.rs
 +        assert!(r.contains("see ~/Movies"), "{r}");
 +    }
  }
+diff --git a/app/ui/shell/src/band.rs b/app/ui/shell/src/band.rs
+index 21fdfc6..d2e8389 100644
+--- a/app/ui/shell/src/band.rs
++++ b/app/ui/shell/src/band.rs
+@@ -68,6 +68,8 @@ fn fps_of(d: Option<&FileDetail>) -> f64 {
+ #[derive(Clone, Copy, Debug, Default, PartialEq)]
+ pub struct Totals {
+     pub recovered: f64,
++    /// The length of the repaired file.
++    pub length: f64,
+     pub damaged: f64,
+     pub cutoff: f64,
+ }
+@@ -94,7 +96,8 @@ pub fn totals(r: &FileRow) -> Totals {
+             .sum()
+     };
+     Totals {
+-        recovered: r.seconds.unwrap_or(0.0),
++        recovered: r.recovered_seconds().unwrap_or(0.0),
++        length: r.seconds.unwrap_or(0.0),
+         damaged: sum(false),
+         cutoff: sum(true),
+     }
 diff --git a/app/ui/shell/src/config.rs b/app/ui/shell/src/config.rs
+index deeffd5..d6b7890 100644
 --- a/app/ui/shell/src/config.rs
 +++ b/app/ui/shell/src/config.rs
 @@ -19,6 +19,21 @@ pub struct AppConfig {
@@ -172,6 +271,7 @@ diff --git a/app/ui/shell/src/config.rs b/app/ui/shell/src/config.rs
      }
  }
 diff --git a/app/ui/shell/src/empty.rs b/app/ui/shell/src/empty.rs
+index 013db64..8f1dc63 100644
 --- a/app/ui/shell/src/empty.rs
 +++ b/app/ui/shell/src/empty.rs
 @@ -14,6 +14,7 @@ struct Choose {
@@ -192,7 +292,29 @@ diff --git a/app/ui/shell/src/empty.rs b/app/ui/shell/src/empty.rs
                  <div class="bad">
                      <span>{icon(icons::SHIELD, "")}"Originals untouched"</span>
                      <span>{icon(icons::LOCK, "")}"Nothing uploaded"</span>
+diff --git a/app/ui/shell/src/footer.rs b/app/ui/shell/src/footer.rs
+index 46a36e2..79bb06e 100644
+--- a/app/ui/shell/src/footer.rs
++++ b/app/ui/shell/src/footer.rs
+@@ -108,13 +108,14 @@ pub fn Footer() -> impl IntoView {
+                 .into_any()
+             }
+             Phase::Done => {
+-                let ok = count(Status::Recovered) + count(Status::Partly);
++                let (ok, partly) = (count(Status::Recovered), count(Status::Partly));
+                 let all = d.counts.with(|c| c.all);
+                 let took = model::clock(j.repair.elapsed_seconds as f64);
+                 let reveal = j.reveal.clone();
+                 view! {
+                     <div class="sum">{icon(icons::FULL, "")}
+-                        <span><b style="color:var(--tx)">{thousands(ok)}</b>{format!(" of {} recovered", thousands(all))}</span>
++                        <span><b style="color:var(--tx)">{thousands(ok)}</b>{format!(" of {} recovered", thousands(all))}
++                            {(partly > 0).then(|| format!(", {} partly", thousands(partly)))}</span>
+                         {(j.repair.elapsed_seconds > 0).then(|| view! { <span style="color:var(--tx3)">{format!("· {took}")}</span> })}</div>
+                     {safe()}
+                     <div class="sp"></div>
 diff --git a/app/ui/shell/src/header.rs b/app/ui/shell/src/header.rs
+index 84b9b7e..91738cd 100644
 --- a/app/ui/shell/src/header.rs
 +++ b/app/ui/shell/src/header.rs
 @@ -21,10 +21,18 @@ pub fn TitleBar(mac: bool) -> impl IntoView {
@@ -216,7 +338,21 @@ diff --git a/app/ui/shell/src/header.rs b/app/ui/shell/src/header.rs
              <div class="theme">
                  <button title="Light" class:on=move || store.theme.get() == Theme::Light
                      on:click=move |_| set_theme(Theme::Light)>{icon(icons::SUN, "")}</button>
+diff --git a/app/ui/shell/src/hero.rs b/app/ui/shell/src/hero.rs
+index a321008..f70f0e7 100644
+--- a/app/ui/shell/src/hero.rs
++++ b/app/ui/shell/src/hero.rs
+@@ -110,7 +110,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
+             } else if t.cutoff > 0.0 {
+                 view! {
+                     <div class="ot cut"><span>{band::cut_words(r).1}</span><b>{model::secs(t.cutoff)}</b>
+-                        <em>{format!("after {} · {}", model::secs(t.recovered),
++                        <em>{format!("after {} · {}", model::secs(t.length),
+                             if band::cut_words(r).0 == "never saved" { "the recording stopped" } else { "the copy stopped" })}</em></div>
+                 }
+                 .into_any()
 diff --git a/app/ui/shell/src/inspector.rs b/app/ui/shell/src/inspector.rs
+index 2b4f498..f7347be 100644
 --- a/app/ui/shell/src/inspector.rs
 +++ b/app/ui/shell/src/inspector.rs
 @@ -27,6 +27,13 @@ struct Ids {
@@ -233,7 +369,43 @@ diff --git a/app/ui/shell/src/inspector.rs b/app/ui/shell/src/inspector.rs
  #[component]
  pub fn Inspector() -> impl IntoView {
      let store = expect_context::<Store>();
-@@ -219,6 +226,21 @@ pub fn Inspector() -> impl IntoView {
+@@ -117,15 +124,17 @@ pub fn Inspector() -> impl IntoView {
+         let explain = o.as_ref().map(|o| o.explain.clone()).unwrap_or_default();
+         let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
+         let range = o.as_ref().and_then(|o| {
+-            let rec = o.recovered_seconds?;
+-            // Time lost inside the file; a cut-off end is shown on its own line.
+-            let skipped: f64 = o
++            let rec = o.picture_seconds()?;
++            // Time lost inside the file, unless the one line below says it. A cut-off end is shown
++            // on its own line.
++            let inside: Vec<_> = o
+                 .lost
+                 .iter()
+                 .filter(|l| l.kind != job_protocol::LossKind::Cutoff && !l.audio_only)
+-                .filter_map(|l| l.seconds)
+-                .sum();
+-            Some((rec, skipped))
++                .collect();
++            let said = matches!(inside[..], [l] if l.from.is_some());
++            let gone: f64 = inside.iter().filter_map(|l| l.seconds).sum();
++            Some((rec, if said { 0.0 } else { gone }))
+         });
+         Some(view! {
+             <div class="res" style=format!("--oc:{}", icons::status_color(st))>
+@@ -138,9 +147,9 @@ pub fn Inspector() -> impl IntoView {
+                         {explain.into_iter().map(|l| view! { <p class="ex">{l}</p> }).collect_view()}
+                     </details>
+                 })}
+-                {range.filter(|_| st.is_outcome()).map(|(rec, skipped)| view! {
++                {range.filter(|_| st.is_outcome()).map(|(rec, gone)| view! {
+                     <div class="rl">{format!("{rec:.2} s recovered")}
+-                        {(skipped > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{format!("{skipped:.1} s skipped")}</em> })}
++                        {(gone > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{format!("{gone:.1} s lost")}</em> })}
+                     </div>
+                 })}
+                 {lost.into_iter().filter(|l| l.from.is_some() && !l.audio_only).take(3).map(|l| {
+@@ -219,6 +228,21 @@ pub fn Inspector() -> impl IntoView {
              .collect_view();
          let error = d.outcome.as_ref().and_then(|o| o.error.clone());
          let retry = matches!(r.status, Status::Failed | Status::Partly);
@@ -255,7 +427,7 @@ diff --git a/app/ui/shell/src/inspector.rs b/app/ui/shell/src/inspector.rs
          Some(view! {
              <div class="sl">"Diagnosis"</div>
              <div class="dx">{tags}</div>
-@@ -245,7 +267,9 @@ pub fn Inspector() -> impl IntoView {
+@@ -245,7 +269,9 @@ pub fn Inspector() -> impl IntoView {
                  {retry.then(|| view! {
                      <button class="btn" on:click=move |_| tauri::fire("job_retry", Ids { ids: vec![id] })>{icon(icons::RETRY, "")}"Retry"</button>
                  })}
@@ -265,7 +437,7 @@ diff --git a/app/ui/shell/src/inspector.rs b/app/ui/shell/src/inspector.rs
              <div class="safe">{icon(icons::LOCK, "")}"Original untouched · nothing uploaded"</div>
          })
      };
-@@ -296,7 +320,11 @@ pub fn Inspector() -> impl IntoView {
+@@ -296,7 +322,11 @@ pub fn Inspector() -> impl IntoView {
      let log = move || {
          let d = detail.get()?;
          let text = d.log.join("\n");
@@ -279,6 +451,7 @@ diff --git a/app/ui/shell/src/inspector.rs b/app/ui/shell/src/inspector.rs
              <div class="log">{if text.is_empty() { "Nothing yet.".to_string() } else { text }}</div>
              <div class="acts"><button class="btn" on:click=move |_| {
 diff --git a/app/ui/shell/src/lib.rs b/app/ui/shell/src/lib.rs
+index e49e8f8..ae09a52 100644
 --- a/app/ui/shell/src/lib.rs
 +++ b/app/ui/shell/src/lib.rs
 @@ -193,6 +193,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
@@ -301,6 +474,7 @@ diff --git a/app/ui/shell/src/lib.rs b/app/ui/shell/src/lib.rs
                  } else if single.get() {
                      view! { <hero::Hero/> }.into_any()
 diff --git a/app/ui/shell/src/store.rs b/app/ui/shell/src/store.rs
+index 4256acf..808eba9 100644
 --- a/app/ui/shell/src/store.rs
 +++ b/app/ui/shell/src/store.rs
 @@ -72,6 +72,8 @@ pub struct Store {
@@ -321,6 +495,7 @@ diff --git a/app/ui/shell/src/store.rs b/app/ui/shell/src/store.rs
              viewport: RwSignal::new(600.0),
              wall: NodeRef::new(),
 diff --git a/app/ui/shell/styles/design.css b/app/ui/shell/styles/design.css
+index 75987f0..80cca54 100644
 --- a/app/ui/shell/styles/design.css
 +++ b/app/ui/shell/styles/design.css
 @@ -275,6 +275,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro

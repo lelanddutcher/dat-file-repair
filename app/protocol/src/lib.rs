@@ -170,6 +170,18 @@ pub struct Span {
 }
 
 impl FileRow {
+    /// Seconds of the recording that are back. Shorter than the repaired file (`seconds`) when the
+    /// picture stands still over a loss: that time is in the file, but its pictures are not.
+    pub fn recovered_seconds(&self) -> Option<f64> {
+        let held: f64 = self
+            .spans
+            .iter()
+            .filter(|s| s.held && !s.audio_only)
+            .map(|s| (s.to - s.from).max(0.0))
+            .sum();
+        self.seconds.map(|s| (s - held).max(0.0))
+    }
+
     /// Seconds of picture lost: the spans that are not sound-only.
     pub fn lost_seconds(&self) -> f64 {
         self.spans
@@ -389,6 +401,20 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 
+impl Outcome {
+    /// Seconds of the recording that are back: the length of the repaired file without the time
+    /// over which the picture stands still.
+    pub fn picture_seconds(&self) -> Option<f64> {
+        let held: f64 = self
+            .lost
+            .iter()
+            .filter(|l| l.held && !l.audio_only)
+            .filter_map(|l| l.seconds)
+            .sum();
+        self.recovered_seconds.map(|s| (s - held).max(0.0))
+    }
+}
+
 /// Everything the inspector shows about one file. Asked for when a row is selected.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -567,6 +593,33 @@ mod tests {
         assert!(!s.contains("spans"), "empty spans stay off the wire: {s}");
         let back: JobEvent = serde_json::from_str(&s).unwrap();
         assert_eq!(back, ev);
+    }
+
+    /// A 10 s file whose picture stands still for 2 s has 8 s of the recording.
+    #[test]
+    fn a_picture_that_stands_still_is_not_recovered_time() {
+        let row: FileRow = serde_json::from_str(
+            r#"{"id":1,"name":"A.DAT","folder":"","camera":"","size":1,"seconds":10.0,
+                "status":"partly","progress":1.0,"line":"",
+                "spans":[{"from":4.0,"to":6.0,"kind":"damaged","held":true},
+                         {"from":10.0,"to":11.0,"kind":"cutoff"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(row.recovered_seconds(), Some(8.0));
+        let o = Outcome {
+            recovered_seconds: Some(10.0),
+            lost: vec![Lost {
+                message: String::new(),
+                seconds: Some(2.0),
+                from: Some(4.0),
+                to: Some(6.0),
+                held: true,
+                kind: LossKind::Damaged,
+                audio_only: false,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(o.picture_seconds(), Some(8.0));
     }
 
     #[test]

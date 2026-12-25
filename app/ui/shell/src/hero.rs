@@ -110,7 +110,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
             } else if t.cutoff > 0.0 {
                 view! {
                     <div class="ot cut"><span>{band::cut_words(r).1}</span><b>{model::secs(t.cutoff)}</b>
-                        <em>{format!("after {} · {}", model::secs(t.recovered),
+                        <em>{format!("after {} · {}", model::secs(t.length),
                             if band::cut_words(r).0 == "never saved" { "the recording stopped" } else { "the copy stopped" })}</em></div>
                 }
                 .into_any()
