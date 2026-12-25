@@ -124,15 +124,17 @@ pub fn Inspector() -> impl IntoView {
         let explain = o.as_ref().map(|o| o.explain.clone()).unwrap_or_default();
         let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
         let range = o.as_ref().and_then(|o| {
-            let rec = o.recovered_seconds?;
-            // Time lost inside the file; a cut-off end is shown on its own line.
-            let skipped: f64 = o
+            let rec = o.picture_seconds()?;
+            // Time lost inside the file, unless the one line below says it. A cut-off end is shown
+            // on its own line.
+            let inside: Vec<_> = o
                 .lost
                 .iter()
                 .filter(|l| l.kind != job_protocol::LossKind::Cutoff && !l.audio_only)
-                .filter_map(|l| l.seconds)
-                .sum();
-            Some((rec, skipped))
+                .collect();
+            let said = matches!(inside[..], [l] if l.from.is_some());
+            let gone: f64 = inside.iter().filter_map(|l| l.seconds).sum();
+            Some((rec, if said { 0.0 } else { gone }))
         });
         Some(view! {
             <div class="res" style=format!("--oc:{}", icons::status_color(st))>
@@ -145,9 +147,9 @@ pub fn Inspector() -> impl IntoView {
                         {explain.into_iter().map(|l| view! { <p class="ex">{l}</p> }).collect_view()}
                     </details>
                 })}
-                {range.filter(|_| st.is_outcome()).map(|(rec, skipped)| view! {
+                {range.filter(|_| st.is_outcome()).map(|(rec, gone)| view! {
                     <div class="rl">{format!("{rec:.2} s recovered")}
-                        {(skipped > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{format!("{skipped:.1} s skipped")}</em> })}
+                        {(gone > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{format!("{gone:.1} s lost")}</em> })}
                     </div>
                 })}
                 {lost.into_iter().filter(|l| l.from.is_some() && !l.audio_only).take(3).map(|l| {

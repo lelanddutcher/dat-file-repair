@@ -130,7 +130,7 @@ pub fn summarize(path: &Path, index: &DatIndex) -> InspectReport {
         (Some(p), Some(v)) if p.typical_group > 0 => {
             let group_bytes = p.typical_group as f64 * p.fixed_size.unwrap_or(0) as f64;
             let span = group_bytes / frame_bytes(p) / ASSUMED_AUDIO_RATE;
-            (span > 0.0).then(|| v.typical_group as f64 / span)
+            (span > 0.0).then_some(v.typical_group as f64 / span)
         }
         _ => None,
     };

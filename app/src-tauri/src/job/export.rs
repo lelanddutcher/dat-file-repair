@@ -102,7 +102,7 @@ pub fn json(files: &[FileRec], detail: &dyn Fn(FileId) -> Option<FileDetail>) ->
                 output: f.output.as_ref().map(|p| p.display().to_string()),
                 output_notice: f.output_notice.as_deref(),
                 score: o.as_ref().and_then(|o| o.score),
-                recovered_seconds: o.as_ref().and_then(|o| o.recovered_seconds),
+                recovered_seconds: o.as_ref().and_then(|o| o.picture_seconds()),
                 expected_seconds: o.as_ref().and_then(|o| o.expected_seconds),
                 lost: o.map(|o| o.lost).unwrap_or_default(),
                 diagnosis: d.map(|d| d.tags).unwrap_or_default(),
