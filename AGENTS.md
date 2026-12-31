@@ -33,7 +33,15 @@ A repair counts only when all of these pass:
 3. Audio duration equals video duration within one frame.
 4. A frame from the middle and the last GOP is extracted and looked at.
 
+## What we may claim
+
+- **Works** needs a real broken file that passed every check above. A copy that we damaged is **Lab**.
+- A label never promises more than was measured: time over which the picture stands still is not recovered.
+
 ## Dev loop
+
+GitHub runs these checks on every pull request, on macOS, Windows and Linux. Mac signing and tests with
+private recordings stay on local machines (`docs/dev/releasing.md`).
 
 ```sh
 cargo fmt --all --check
@@ -47,6 +55,9 @@ cd app && cargo tauri dev              # run the desktop app
 The app has dev hooks for scripted runs and screenshots (`DATFIX_DEV_AUTORUN`,
 `DATFIX_DEV_THEME`); see `docs/dev/rust-learnings.md`.
 
+`app/ui/shell` and `app/protocol` are copies from FootageFix. Do not edit them by hand: change them there and sync,
+or put a DATfix-only change in the patch (`docs/dev/ui-shell.md`).
+
 ## Working style
 
 - One change per branch, named by intent (`feat/repi-walker`, `fix/…`, `docs/…`).
@@ -55,7 +66,9 @@ The app has dev hooks for scripted runs and screenshots (`DATFIX_DEV_AUTORUN`,
 
 ## Layout
 
-- `crates/datfix-core` — the repair engine (Rust library).
+- `crates/canon-dat` — the Canon engine that FootageFix also uses, by a pinned commit. A change here reaches
+  FootageFix only when its pin moves (`docs/dev/canon-dat.md`).
+- `crates/datfix-core` — the DATfix repair library, built on `canon-dat`.
 - `crates/datfix` — the `datfix` CLI.
 - `app/` — the Tauri desktop app.
 - `tools/` — throwaway research scripts (Python, run with `python3 -I`).
