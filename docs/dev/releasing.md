@@ -248,6 +248,9 @@ yet.
 Results on 2026-12-02: both systems updated 0.1.9-test to 0.2.0-test and restarted as the new
 version (macOS: Sparkle's "Install Update"; Windows: WinSparkle with `/P /R`).
 
+Results on 2026-12-31, with the real 0.2.3 release files before publishing: the published 0.2.2 updated
+itself to 0.2.3 and restarted as 0.2.3 on macOS (notarized) and on Windows (`update-test` workflow).
+
 ### To cut a release
 
 1. Set `version` in `[workspace.package]` (`Cargo.toml`) and in `app/package.json`. Run
