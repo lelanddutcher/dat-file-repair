@@ -1,9 +1,13 @@
+# DATfix: repair a Canon `.DAT` video file
+
+<a href="https://github.com/lelanddutcher/dat-file-repair/releases/download/v0.2.2/datfix-demo.mp4">
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme_banner_1280x320_dark.png">
-  <img src="assets/brand/readme_banner_1280x320_light.png" width="640" alt="DATfix: get your video back from a cut-off Canon .DAT recording. Free and open source, for Mac and Windows.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/demo/datfix-loop-still.png">
+  <img src="assets/demo/datfix-loop.webp" width="800" alt="DATfix on a Mac. A Canon file, MVI_0042.DAT, is dropped into the window. One click on Repair, and about four seconds later 3.3 seconds of video are back. The last 0.2 seconds, which the camera never saved, are marked with stripes at the end.">
 </picture>
 
-# DATfix: repair a Canon `.DAT` video file
+</a>
 
 **A Canon camera leaves a `.DAT` file instead of an `.MP4` when a recording is cut off: the
 battery died, the card was removed, or the camera stopped with an error such as Err 70.** DATfix is
