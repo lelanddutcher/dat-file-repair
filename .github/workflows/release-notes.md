@@ -35,28 +35,12 @@ step-by-step use.
 
 ## Changes
 
-<!-- These are the changes of 0.2.2. Replace them for the next version. -->
+<!-- These are the changes of 0.2.3. Replace them for the next version. -->
 
-- **The check after a repair is much faster.** DATfix plays through every repaired video to make
-  sure it is complete. One part of that check used only one processor core, so the percentage could
-  stand still for a long time on 4K video. It now uses all of them. On our 36-core test Mac, a
-  3-second 4K clip is now repaired and checked in 4 seconds instead of 28. Computers with fewer cores
-  gain less.
-- **Correct timecode at 23.976p.** When your healthy clip has no timecode that DATfix can copy,
-  DATfix makes the timecode itself. At 23.976p it used a counting mode ("drop-frame") that does not
-  exist at that rate, so editing programs could show a wrong timecode. That is fixed. Picture and
-  sound were never affected.
-- **Fewer requests for a healthy clip.** When several of the built-in settings fit a recording, the
-  app now tries them and picks the one that plays.
-- **Clearer messages** when your computer does not let DATfix open a file, when a drive does not
-  answer in time, and when the clip you chose is a type that DATfix cannot use.
-- **Safer with damaged files.** We fed the repair engine large numbers of deliberately broken files
-  and fixed what we found. A badly damaged file can no longer make DATfix crash or use up your
-  computer's memory in those ways.
-- **More private.** The small temporary file that DATfix makes while it checks a healthy clip is now
-  in a folder that only your user account can open. DATfix deletes it afterwards, as before.
-- **Tidier picture of the recording.** When the missing end is short, its label no longer shows as
-  half a word.
+- **Honest about lost time.** Over a damaged part of a recording the picture stands still. DATfix
+  used to count that time as recovered, so a 10-second file with 2 lost seconds said "10 s
+  recovered". It now counts only the time that is really back. A partly recovered file also no
+  longer counts as recovered in the bar at the bottom.
 
 ## Known limits
 
